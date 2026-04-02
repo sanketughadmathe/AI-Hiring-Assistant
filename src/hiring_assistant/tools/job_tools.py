@@ -100,7 +100,8 @@ async def update_job(
     if not updates:
         return "No fields provided to update."
         
-    values.append(datetime.utcnow())
+    import datetime
+    values.append(datetime.datetime.now(datetime.UTC))
     updates.append(f"updated_at = ${len(values)}")
     
     values.append(job_id)

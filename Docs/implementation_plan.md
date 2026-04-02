@@ -124,11 +124,11 @@ AI-Hiring-Assistant/
 ### Story 2.1 — Job Tools (AlloyDB CRUD)
 | Task | Description | Status |
 |------|-------------|--------|
-| T-2.1.1 | Implement `create_job(title, description, requirements)` → inserts into `jobs` table, returns job_id | ☐ |
-| T-2.1.2 | Implement `get_job(job_id)` → retrieves single job by UUID | ☐ |
-| T-2.1.3 | Implement `update_job(job_id, fields)` → updates title/description/requirements/status | ☐ |
-| T-2.1.4 | Implement `list_jobs(status_filter)` → returns all jobs, optionally filtered by status | ☐ |
-| T-2.1.5 | Write unit tests for all job tools with test DB | ☐ |
+| T-2.1.1 | Implement `create_job(title, description, requirements)` → inserts into `jobs` table, returns job_id | ✅ |
+| T-2.1.2 | Implement `get_job(job_id)` → retrieves single job by UUID | ✅ |
+| T-2.1.3 | Implement `update_job(job_id, fields)` → updates title/description/requirements/status | ✅ |
+| T-2.1.4 | Implement `list_jobs(status_filter)` → returns all jobs, optionally filtered by status | ✅ |
+| T-2.1.5 | Write unit tests for all job tools with test DB | ✅ |
 
 ---
 
