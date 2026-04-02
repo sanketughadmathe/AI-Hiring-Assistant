@@ -1,0 +1,48 @@
+"""
+Application configuration using Pydantic BaseSettings.
+
+All settings are loaded from environment variables (or a .env file).
+"""
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Central configuration for the AI Hiring Assistant."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
+    # --- Google Cloud ---
+    gcp_project_id: str = ""
+    gcp_region: str = "us-central1"
+
+    # --- Gemini / Vertex AI ---
+    google_api_key: str = ""
+
+    # --- Database (AlloyDB) ---
+    # Format: postgresql://postgres:PASSWORD@HOST:5432/hiring_assistant
+    # Local dev:  use AlloyDB Public IP
+    # Cloud Run:  use AlloyDB Private IP (with --vpc-egress=all-traffic)
+    database_url: str = ""
+
+    # --- MCP Servers ---
+    calendar_mcp_url: str = "https://gcal.mcp.claude.com/mcp"
+    gmail_mcp_url: str = "https://gmail.mcp.claude.com/mcp"
+
+    # --- Application ---
+    app_name: str = "hiring_assistant"
+    app_env: str = "development"
+    log_level: str = "INFO"
+
+    @property
+    def is_production(self) -> bool:
+        return self.app_env == "production"
+
+
+# Singleton — import this everywhere
+settings = Settings()
