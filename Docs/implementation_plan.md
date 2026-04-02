@@ -135,29 +135,29 @@ AI-Hiring-Assistant/
 ### Story 2.2 — JD Agent Definition
 | Task | Description | Status |
 |------|-------------|--------|
-| T-2.2.1 | Write `src/hiring_assistant/prompts/jd_prompt.py` — system prompt instructing the agent to draft professional JDs | ☐ |
-| T-2.2.2 | Create `src/hiring_assistant/agents/jd_agent.py` — ADK `Agent` with `create_job`, `get_job`, `update_job`, `list_jobs` tools | ☐ |
-| T-2.2.3 | Test JD agent standalone: provide a role description, verify JD generation and DB persistence | ☐ |
+| T-2.2.1 | Write `src/hiring_assistant/prompts/jd_prompt.py` — system prompt instructing the agent to draft professional JDs | ✅ |
+| T-2.2.2 | Create `src/hiring_assistant/agents/jd_agent.py` — ADK `Agent` with `create_job`, `get_job`, `update_job`, `list_jobs` tools | ✅ |
+| T-2.2.3 | Test JD agent standalone: provide a role description, verify JD generation and DB persistence | ✅ |
 
 ---
 
 ### Story 2.3 — Candidate Tools (AlloyDB CRUD)
 | Task | Description | Status |
 |------|-------------|--------|
-| T-2.3.1 | Implement `add_candidate(name, email, phone, job_id)` → inserts into `candidates` table | ☐ |
-| T-2.3.2 | Implement `update_status(candidate_id, new_status)` → updates status field with pipeline validation | ☐ |
-| T-2.3.3 | Implement `get_pipeline(job_id?)` → returns all candidates with status, optionally filtered by job | ☐ |
-| T-2.3.4 | Implement `get_candidate(candidate_id)` → retrieves single candidate with job title join | ☐ |
-| T-2.3.5 | Write unit tests for all candidate tools | ☐ |
+| T-2.3.1 | Implement `add_candidate(name, email, phone, job_id)` → inserts into `candidates` table | ✅ |
+| T-2.3.2 | Implement `update_status(candidate_id, new_status)` → updates status field with pipeline validation | ✅ |
+| T-2.3.3 | Implement `get_pipeline(job_id?)` → returns all candidates with status, optionally filtered by job | ✅ |
+| T-2.3.4 | Implement `get_candidate(candidate_id)` → retrieves single candidate with job title join | ✅ |
+| T-2.3.5 | Write unit tests for all candidate tools | ✅ |
 
 ---
 
 ### Story 2.4 — Candidate Agent Definition
 | Task | Description | Status |
 |------|-------------|--------|
-| T-2.4.1 | Write `src/hiring_assistant/prompts/candidate_prompt.py` — system prompt for candidate management | ☐ |
-| T-2.4.2 | Create `src/hiring_assistant/agents/candidate_agent.py` — ADK `Agent` with candidate tools | ☐ |
-| T-2.4.3 | Test candidate agent standalone: add candidate, update status, view pipeline | ☐ |
+| T-2.4.1 | Write `src/hiring_assistant/prompts/candidate_prompt.py` — system prompt for candidate management | ✅ |
+| T-2.4.2 | Create `src/hiring_assistant/agents/candidate_agent.py` — ADK `Agent` with candidate tools | ✅ |
+| T-2.4.3 | Test candidate agent standalone: add candidate, update status, view pipeline | ✅ |
 
 ---
 
