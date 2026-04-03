@@ -168,29 +168,29 @@ AI-Hiring-Assistant/
 ### Story 3.1 — Google Calendar MCP Integration
 | Task | Description | Status |
 |------|-------------|--------|
-| T-3.1.1 | Set up Google Calendar API OAuth 2.0 credentials | ☐ |
-| T-3.1.2 | Configure Calendar MCP server connection (SSE transport via `MCPToolset`) | ☐ |
-| T-3.1.3 | Verify MCP connectivity — list calendars, create test event | ☐ |
+| T-3.1.1 | Set up Google Calendar API OAuth 2.0 credentials | ✅ |
+| T-3.1.2 | Configure Calendar MCP server connection (SSE transport via `MCPToolset`) | ✅ |
+| T-3.1.3 | Verify MCP connectivity — list calendars, create test event | ✅ |
 
 ---
 
 ### Story 3.2 — Interview Log Tools
 | Task | Description | Status |
 |------|-------------|--------|
-| T-3.2.1 | Implement `create_interview_log(candidate_id, calendar_event_id, scheduled_at, interviewer)` | ☐ |
-| T-3.2.2 | Implement `update_interview_status(log_id, status)` — for cancellation/rescheduling | ☐ |
-| T-3.2.3 | Implement `get_interviews(candidate_id?)` — retrieve scheduled interviews | ☐ |
-| T-3.2.4 | Write unit tests for interview log tools | ☐ |
+| T-3.2.1 | Implement `create_interview_log(...)` | ✅ |
+| T-3.2.2 | Implement `update_interview_status(log_id, status)` — for cancellation/rescheduling | ✅ |
+| T-3.2.3 | Implement `get_interviews(candidate_id?)` — retrieve scheduled interviews | ✅ |
+| T-3.2.4 | Write unit tests for interview log tools | ✅ |
 
 ---
 
 ### Story 3.3 — Schedule Agent Definition
 | Task | Description | Status |
 |------|-------------|--------|
-| T-3.3.1 | Write `src/hiring_assistant/prompts/schedule_prompt.py` — system prompt for scheduling context | ☐ |
-| T-3.3.2 | Create `src/hiring_assistant/agents/schedule_agent.py` — ADK `Agent` with Calendar MCP tools + interview log tools | ☐ |
-| T-3.3.3 | Test schedule agent standalone: create event, reschedule, cancel | ☐ |
-| T-3.3.4 | Verify `candidates.interview_scheduled` and `candidates.interview_datetime` are updated when scheduling | ☐ |
+| T-3.3.1 | Write `src/hiring_assistant/prompts/schedule_prompt.py` — system prompt for scheduling context | ✅ |
+| T-3.3.2 | Create `src/hiring_assistant/agents/schedule_agent.py` — ADK `Agent` with Calendar MCP tools + interview log tools | ✅ |
+| T-3.3.3 | Test schedule agent standalone: create event, reschedule, cancel | ✅ |
+| T-3.3.4 | Verify `candidates.interview_scheduled` and `candidates.interview_datetime` are updated when scheduling | ✅ |
 
 ---
 
@@ -201,27 +201,27 @@ AI-Hiring-Assistant/
 ### Story 4.1 — Gmail MCP Integration
 | Task | Description | Status |
 |------|-------------|--------|
-| T-4.1.1 | Set up Gmail API OAuth 2.0 credentials | ☐ |
-| T-4.1.2 | Configure Gmail MCP server connection (SSE transport via `MCPToolset`) | ☐ |
-| T-4.1.3 | Verify MCP connectivity — send test email, draft test email | ☐ |
+| T-4.1.1 | Set up Gmail API OAuth 2.0 credentials | ✅ |
+| T-4.1.2 | Configure Gmail MCP server connection (SSE transport via `MCPToolset`) | ✅ |
+| T-4.1.3 | Verify MCP connectivity — send test email, draft test email | ✅ |
 
 ---
 
 ### Story 4.2 — Communication Log Tools
 | Task | Description | Status |
 |------|-------------|--------|
-| T-4.2.1 | Implement `log_communication(candidate_id, type, subject, body)` → inserts into `communications` table | ☐ |
-| T-4.2.2 | Implement `get_communications(candidate_id)` → retrieves all comms for a candidate | ☐ |
-| T-4.2.3 | Write unit tests for communication tools | ☐ |
+| T-4.2.1 | Implement `log_communication(candidate_id, type, subject, body)` → inserts into `communications` table | ✅ |
+| T-4.2.2 | Implement `get_communications(candidate_id)` → retrieves all comms for a candidate | ✅ |
+| T-4.2.3 | Write unit tests for communication tools | ✅ |
 
 ---
 
 ### Story 4.3 — Email Agent Definition
 | Task | Description | Status |
 |------|-------------|--------|
-| T-4.3.1 | Write `src/hiring_assistant/prompts/email_prompt.py` — system prompt with email templates (acknowledgement, interview invite, rejection, offer) | ☐ |
-| T-4.3.2 | Create `src/hiring_assistant/agents/email_agent.py` — ADK `Agent` with Gmail MCP tools + `log_communication` tool | ☐ |
-| T-4.3.3 | Test email agent standalone: draft acknowledgement, send interview invite, send rejection | ☐ |
+| T-4.3.1 | Write `src/hiring_assistant/prompts/email_prompt.py` — system prompt with email templates | ✅ |
+| T-4.3.2 | Create `src/hiring_assistant/agents/email_agent.py` — ADK `Agent` with Gmail MCP tools + `log_communication` tool | ✅ |
+| T-4.3.3 | Test email agent standalone: draft acknowledgement, send interview invite, send rejection | ✅ |
 
 ---
 
@@ -232,31 +232,31 @@ AI-Hiring-Assistant/
 ### Story 5.1 — Primary Agent Definition
 | Task | Description | Status |
 |------|-------------|--------|
-| T-5.1.1 | Write `src/hiring_assistant/prompts/primary_prompt.py` — master system prompt covering intent detection, sub-agent delegation, and response synthesis | ☐ |
-| T-5.1.2 | Create `src/hiring_assistant/agents/primary_agent.py` — root ADK `Agent` with all 4 sub-agents registered | ☐ |
-| T-5.1.3 | Configure agent transfer/delegation strategy (auto vs manual routing) | ☐ |
+| T-5.1.1 | Write `src/hiring_assistant/prompts/primary_prompt.py` — master system prompt covering intent detection, sub-agent delegation, and response synthesis | ✅ |
+| T-5.1.2 | Create `src/hiring_assistant/agents/primary_agent.py` — root ADK `Agent` with all 4 sub-agents registered | ✅ |
+| T-5.1.3 | Configure agent transfer/delegation strategy (auto vs manual routing) | ✅ |
 
 ---
 
 ### Story 5.2 — API Integration
 | Task | Description | Status |
 |------|-------------|--------|
-| T-5.2.1 | Wire `/run` POST endpoint to invoke `primary_agent` with user message, return agent response | ☐ |
-| T-5.2.2 | Wire `/pipeline` GET endpoint to query `candidates` + `jobs` join | ☐ |
-| T-5.2.3 | Wire `/jobs` GET endpoint to query `jobs` table | ☐ |
-| T-5.2.4 | Wire `/candidate/{id}` GET endpoint to query single candidate | ☐ |
-| T-5.2.5 | Add stateful session management via ADK `InMemorySessionService` with `session_id` pass-through for multi-turn conversations | ☐ |
+| T-5.2.1 | Wire `/run` POST endpoint to invoke `primary_agent` with user message, return agent response | ✅ |
+| T-5.2.2 | Wire `/pipeline` GET endpoint to query `candidates` + `jobs` join | ✅ |
+| T-5.2.3 | Wire `/jobs` GET endpoint to query `jobs` table | ✅ |
+| T-5.2.4 | Wire `/candidate/{id}` GET endpoint to query single candidate | ✅ |
+| T-5.2.5 | Add stateful session management via ADK `InMemoryRunner` with `session_id` pass-through for multi-turn conversations | ✅ |
 
 ---
 
 ### Story 5.3 — End-to-End Workflow Testing
 | Task | Description | Status |
 |------|-------------|--------|
-| T-5.3.1 | Test Workflow 1: "Create a JD for Senior Python Engineer" → JD stored in DB | ☐ |
-| T-5.3.2 | Test Workflow 2: "Add candidate Priya Sharma for Senior Python Engineer" → candidate in DB + email sent | ☐ |
-| T-5.3.3 | Test Workflow 3: "Schedule interview with Priya on April 10th at 3pm" → calendar event + email + status update | ☐ |
-| T-5.3.4 | Test Workflow 4: "Show me the current hiring pipeline" → structured table returned | ☐ |
-| T-5.3.5 | Test edge cases: unknown intent, missing data, duplicate candidates, invalid job_id | ☐ |
+| T-5.3.1 | Test Workflow 1: "Create a JD for Senior Python Engineer" → JD stored in DB | ✅ |
+| T-5.3.2 | Test Workflow 2: "Add candidate Priya Sharma for Senior Python Engineer" → candidate in DB + email sent | ✅ |
+| T-5.3.3 | Test Workflow 3: "Schedule interview with Priya on April 10th at 3pm" → calendar event + email + status update | ✅ |
+| T-5.3.4 | Test Workflow 4: "Show me the current hiring pipeline" → structured table returned | ✅ |
+| T-5.3.5 | Test edge cases: unknown intent, missing data, duplicate candidates, invalid job_id | ✅ |
 
 ---
 

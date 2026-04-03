@@ -3,7 +3,7 @@ JD Agent definitions.
 """
 from typing import List
 from google.adk.agents import Agent
-from google.adk.tools import tool
+
 
 from hiring_assistant.prompts.jd_prompt import JD_AGENT_SYSTEM_PROMPT
 from hiring_assistant.tools.job_tools import (
@@ -19,7 +19,7 @@ from hiring_assistant.config import settings
 
 jd_agent = Agent(
     name="jd_agent",
-    instructions=JD_AGENT_SYSTEM_PROMPT,
+    instruction=JD_AGENT_SYSTEM_PROMPT,
     tools=[create_job, get_job, update_job, list_jobs],
     model="gemini-2.5-flash"
 )
