@@ -145,3 +145,36 @@ async def get_candidate(candidate_id: str) -> str:
             f"Interview Datetime: {row['interview_datetime'] or 'Not set'}\n"
             f"Notes: {row['notes'] or 'None'}"
         )
+
+
+async def search_candidates_by_name(partial_name: str) -> str:
+    """
+    Searches for candidates whose name matches the given search string.
+    
+    Args:
+        partial_name: The name or partial name to search for.
+        
+    Returns:
+        List of matching candidates with their IDs and current statuses.
+    """
+    pool = await get_db_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT c.candidate_id, c.name, c.email, c.status, j.title 
+            FROM candidates c 
+            LEFT JOIN jobs j ON c.job_id = j.job_id 
+            WHERE c.name ILIKE $1
+            ORDER BY c.name
+            """,
+            f"%{partial_name}%"
+        )
+        if not rows:
+            return f"No candidates found matching the name '{partial_name}'."
+            
+        result = [f"Found {len(rows)} matching candidates for '{partial_name}':"]
+        for row in rows:
+            role = row['title'] if row['title'] else "Unknown Role"
+            result.append(f"- Name: {row['name']} | Email: {row['email']} | Status: [{row['status']}] | Role: {role} | ID: {row['candidate_id']}")
+            
+        return "\n".join(result)

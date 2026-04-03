@@ -33,6 +33,23 @@ class RunResponse(BaseModel):
 # Endpoints
 # -----------------
 
+@router.get("/")
+async def root():
+    """Root endpoint — API overview."""
+    return {
+        "name": "AI Hiring Assistant API",
+        "version": "1.0.0",
+        "docs": "/docs",
+        "endpoints": [
+            {"method": "GET",  "path": "/health",            "description": "Health check"},
+            {"method": "POST", "path": "/run",               "description": "Chat with the AI hiring assistant"},
+            {"method": "GET",  "path": "/jobs",              "description": "List all jobs"},
+            {"method": "GET",  "path": "/pipeline",          "description": "View the hiring pipeline"},
+            {"method": "GET",  "path": "/candidate/{id}",    "description": "Get candidate details"},
+        ]
+    }
+
+
 @router.get("/health")
 async def health_check():
     """Simple health check endpoint."""
@@ -68,36 +85,63 @@ async def run_agent(req: RunRequest):
                 session_id=req.session_id
             )
     except Exception as e:
-        import traceback
-        traceback.print_exc()
-        print(f"FAILED TO CREATE SESSION: {e}")
         logger.warning(f"Could not explicitly check/create session: {e}")
-        
-    print(f"Running agent with Session ID: {req.session_id}")
+    
     agent_response = ""
     try:
-        # We iterate over the AsyncGenerator to exhaust it and collect output
         async for event in runner.run_async(
             user_id=req.user_id, 
             session_id=req.session_id, 
             new_message=content
         ):
-            # Check if this event contains the model's text response
-            if hasattr(event, "message") and event.message and event.message.parts:
-                for part in event.message.parts:
-                    if part.text:
-                        agent_response += part.text
-                        
-            # Depending on ADK version, events may have 'text' attribute
-            elif hasattr(event, "text") and event.text:
-                agent_response += event.text
-                
+            logger.debug(f"Event type={type(event).__name__}, author={getattr(event, 'author', '?')}")
+
+            # ADK Event objects expose .content (the model's message)
+            event_content = getattr(event, "content", None)
+            if event_content and hasattr(event_content, "parts") and event_content.parts:
+                for part in event_content.parts:
+                    text = getattr(part, "text", None)
+                    if text:
+                        agent_response = text  # take the latest model reply
+
+            # Fallback: some ADK versions use .message
+            if not agent_response:
+                msg = getattr(event, "message", None)
+                if msg and hasattr(msg, "parts") and msg.parts:
+                    for part in msg.parts:
+                        text = getattr(part, "text", None)
+                        if text:
+                            agent_response = text
+
     except Exception as e:
         import traceback
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
 
-    # If the response array is empty (handled internally alone or failed), return fallback
+    # Last resort: pull from the session history
+    if not agent_response:
+        try:
+            session = await runner.session_service.get_session(
+                app_name=runner.app_name,
+                user_id=req.user_id,
+                session_id=req.session_id
+            )
+            if session and session.events:
+                # Walk backwards to find the last assistant message
+                for ev in reversed(session.events):
+                    author = getattr(ev, "author", "")
+                    ev_content = getattr(ev, "content", None)
+                    if author != "user" and ev_content and hasattr(ev_content, "parts"):
+                        for part in ev_content.parts:
+                            text = getattr(part, "text", None)
+                            if text:
+                                agent_response = text
+                                break
+                        if agent_response:
+                            break
+        except Exception as e:
+            logger.warning(f"Could not retrieve session history: {e}")
+
     if not agent_response:
         agent_response = "The agent completed the action but did not return a textual response."
         

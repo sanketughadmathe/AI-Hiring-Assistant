@@ -10,7 +10,7 @@ from hiring_assistant.tools.interview_tools import (
     update_interview_status,
     get_interviews
 )
-from hiring_assistant.tools.candidate_tools import get_candidate, get_pipeline
+from hiring_assistant.tools.candidate_tools import get_candidate, get_pipeline, search_candidates_by_name
 from hiring_assistant.config import settings
 
 # Initialize MCP Toolset for Calendar
@@ -33,7 +33,8 @@ schedule_agent = Agent(
         update_interview_status,
         get_interviews,
         get_candidate,
-        get_pipeline
+        get_pipeline,
+        search_candidates_by_name
     ],
     model="gemini-2.5-flash"
 )

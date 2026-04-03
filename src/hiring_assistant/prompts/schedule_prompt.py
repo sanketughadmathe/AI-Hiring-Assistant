@@ -17,6 +17,6 @@ You are responsible for finding calendar availability, creating interview events
 3. **Rescheduling / Cancelling**: If requested to cancel or move, update the Calendar event via MCP, then use `update_interview_status` in the DB.
 
 # Process
-- Always ensure you fetch the `candidate_id` and the interviewer's calendar before acting. You have access to candidate tools if you need to look them up.
+- Always ensure you fetch the `candidate_id` and the interviewer's calendar before acting. You have access to candidate tools if you need to look them up. Use `search_candidates_by_name` to find the correct candidate ID if only a name is provided.
 - Never log to the database until the Calendar event is successfully created.
 """

@@ -9,19 +9,30 @@ from datetime import datetime
 
 from hiring_assistant.db.connection import get_db_pool
 
-async def create_interview_log(candidate_id: str, calendar_event_id: str, scheduled_at: datetime, interviewer: str) -> str:
+async def create_interview_log(candidate_id: str, calendar_event_id: str, scheduled_at: str, interviewer: str) -> str:
     """
     Creates an interview log in the database after scheduling it in Google Calendar.
     
     Args:
         candidate_id: The UUID of the candidate being interviewed.
         calendar_event_id: The ID returned by Google Calendar for this event.
-        scheduled_at: The datetime of the interview.
+        scheduled_at: The datetime of the interview (ISO format string).
         interviewer: The name or email of the interviewer.
         
     Returns:
         Confirmation message with the new log ID.
     """
+    # LLM usually passes string (ISO 8601), so we parse it to a real datetime object for asyncpg
+    try:
+        from dateutil.parser import parse as parse_date
+        dt_obj = parse_date(scheduled_at)
+    except Exception:
+        # Fallback to string handling if dateutil is not available
+        try:
+            dt_obj = datetime.fromisoformat(scheduled_at.replace('Z', '+00:00'))
+        except ValueError:
+            return f"Error: Invalid datetime format for scheduled_at: {scheduled_at}"
+
     pool = await get_db_pool()
     async with pool.acquire() as conn:
         # Also automatically update candidate status to 'Interview' and interview_scheduled to TRUE
@@ -31,7 +42,7 @@ async def create_interview_log(candidate_id: str, calendar_event_id: str, schedu
             SET status = 'Interview', interview_scheduled = TRUE, interview_datetime = $1, updated_at = NOW() 
             WHERE candidate_id = $2
             """,
-            scheduled_at, candidate_id
+            dt_obj, candidate_id
         )
         
         row = await conn.fetchrow(
@@ -40,7 +51,7 @@ async def create_interview_log(candidate_id: str, calendar_event_id: str, schedu
             VALUES ($1, $2, $3, $4, 'scheduled')
             RETURNING log_id
             """,
-            candidate_id, calendar_event_id, scheduled_at, interviewer
+            candidate_id, calendar_event_id, dt_obj, interviewer
         )
         return f"Successfully logged interview with ID: {row['log_id']}. Candidate status updated to 'Interview'."
 

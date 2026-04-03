@@ -225,6 +225,40 @@ AI-Hiring-Assistant/
 
 ---
 
+## Phase 2: Building a Custom MCP Server (Hackathon flex)
+
+Building the MCP server from scratch—just like in the Medium article you shared—is significantly more impressive for a hackathon than simply pulling an existing community package!
+
+To satisfy the Hackathon's "Integrate multiple tools via MCP" requirement and show off your engineering chops, we will build a **custom Python MCP server** representing your internal Google Workspace integration.
+
+### Proposed Changes
+
+#### [MODIFY] pyproject.toml
+Add necessary dependencies:
+- `google-api-python-client`
+- `google-auth-httplib2`
+- `google-auth-oauthlib`
+- `mcp` (Official Anthropic MCP python SDK)
+
+#### [NEW] src/hiring_assistant/mcp_servers/google_workspace_server.py
+We will create a standard `stdio` MCP server using the official Python `mcp` library.
+This script will:
+- Authenticate against Google Workspace.
+- Expose the `create_calendar_event` tool via `@app.tool()`
+- Expose the `send_email` tool via `@app.tool()`
+
+#### [MODIFY] src/hiring_assistant/agents/schedule_agent.py & email_agent.py
+- Update both `MCPToolset` instances to use `StdioConnectionParams`.
+- Set the command to `python src/hiring_assistant/mcp_servers/google_workspace_server.py`.
+- Both agents will communicate natively over the MCP protocol to your custom background process!
+
+> [!WARNING]
+> **Authentication Requirement:**
+> After I build this custom python MCP server, you will need to provide valid Google Workspace credentials for it to use. For a Hackathon, you will create an OAuth Desktop Client ID in Google Cloud Console, save it as `credentials.json` in your repo, and run a quick script to generate a `token.json` file. 
+
+## User Action Required
+Please approve this plan! We are going to build the custom MCP server natively in Python.
+
 ## Epic 5 — Primary Agent Orchestration & Testing (Phase 5 / Day 5)
 
 > **Goal**: Wire up the primary agent to coordinate all 4 sub-agents and handle multi-step workflows end-to-end.
@@ -267,8 +301,8 @@ AI-Hiring-Assistant/
 ### Story 6.1 — Containerization
 | Task | Description | Status |
 |------|-------------|--------|
-| T-6.1.1 | Create `Dockerfile` — multi-stage build, Python 3.13, uvicorn production config | ☐ |
-| T-6.1.2 | Test Docker build and local container run | ☐ |
+| T-6.1.1 | Create `Dockerfile` — multi-stage build, Python 3.13, uvicorn production config | ✅ |
+| T-6.1.2 | Test Docker build and local container run | ✅ |
 
 ---
 

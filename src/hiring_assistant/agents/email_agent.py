@@ -6,7 +6,7 @@ from google.adk.tools.mcp_tool.mcp_toolset import MCPToolset, SseConnectionParam
 
 from hiring_assistant.prompts.email_prompt import EMAIL_AGENT_SYSTEM_PROMPT
 from hiring_assistant.tools.communication_tools import log_communication, get_communications
-from hiring_assistant.tools.candidate_tools import get_candidate
+from hiring_assistant.tools.candidate_tools import get_candidate, search_candidates_by_name
 from hiring_assistant.config import settings
 
 # Initialize MCP Toolset for Gmail
@@ -25,7 +25,8 @@ email_agent = Agent(
         email_mcp,
         log_communication,
         get_communications,
-        get_candidate
+        get_candidate,
+        search_candidates_by_name
     ],
     model="gemini-2.5-flash"
 )

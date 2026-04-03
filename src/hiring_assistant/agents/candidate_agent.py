@@ -10,7 +10,8 @@ from hiring_assistant.tools.candidate_tools import (
     add_candidate,
     update_status,
     get_pipeline,
-    get_candidate
+    get_candidate,
+    search_candidates_by_name
 )
 from hiring_assistant.tools.job_tools import list_jobs, get_job
 from hiring_assistant.config import settings
@@ -25,6 +26,7 @@ candidate_agent = Agent(
         update_status, 
         get_pipeline, 
         get_candidate, 
+        search_candidates_by_name,
         list_jobs, 
         get_job
     ],
