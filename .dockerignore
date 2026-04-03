@@ -1,0 +1,36 @@
+# Version control
+.git
+.gitignore
+
+# Python
+__pycache__
+*.pyc
+*.pyo
+.pytest_cache
+.venv
+
+# IDE
+.vscode
+.idea
+.DS_Store
+
+# Environment (secrets stay out of images)
+.env
+.env.*
+!.env.example
+
+# Dev / docs
+Docs/
+example/
+scripts/
+tests/
+*.md
+!README.md
+
+# Docker
+docker-compose.yml
+
+# Misc
+.devctx
+.qoder
+verify_db.py
