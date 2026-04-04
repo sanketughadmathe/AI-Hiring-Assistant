@@ -8,8 +8,9 @@ from hiring_assistant.prompts.schedule_prompt import SCHEDULE_AGENT_SYSTEM_PROMP
 from hiring_assistant.tools.interview_tools import (
     check_interviewer_slot_availability,
     create_interview_log,
-    update_interview_status,
     get_interviews,
+    send_interview_scheduled_candidate_email,
+    update_interview_status,
 )
 from hiring_assistant.tools.candidate_tools import get_candidate, get_pipeline, search_candidates_by_name
 from hiring_assistant.mcp_servers.workspace_stdio import google_workspace_stdio_connection
@@ -23,6 +24,7 @@ schedule_agent = Agent(
         calendar_mcp,
         check_interviewer_slot_availability,
         create_interview_log,
+        send_interview_scheduled_candidate_email,
         update_interview_status,
         get_interviews,
         get_candidate,
