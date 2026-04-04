@@ -2,10 +2,45 @@
    AI Hiring Assistant — Frontend Application Logic
    ============================================================================= */
 
-const API_BASE = "http://localhost:8000";
+/**
+ * FastAPI base URL. When the UI is opened from Live Server (e.g. :5500), `origin` would be wrong;
+ * we default to port 8000 on localhost instead.
+ * Override: <meta name="hireai-api-base" content="http://127.0.0.1:8000">
+ */
+function resolveApiBase() {
+    const meta = document.querySelector('meta[name="hireai-api-base"]');
+    const fromMeta = meta?.getAttribute("content")?.trim();
+    if (fromMeta) {
+        return fromMeta.replace(/\/$/, "");
+    }
+    if (window.location.protocol === "file:") {
+        return "http://127.0.0.1:8000";
+    }
+    const port = window.location.port;
+    if (port === "8000" || port === "8080") {
+        return window.location.origin;
+    }
+    const host = window.location.hostname;
+    if (
+        window.location.protocol === "http:" &&
+        (host === "localhost" || host === "127.0.0.1")
+    ) {
+        return `http://${host}:8000`;
+    }
+    return window.location.origin;
+}
 
-const JD_STARTER_PROMPT =
-    "Create a Job Description for a Senior Python Engineer focusing on FastAPI and PostgreSQL";
+const API_BASE = resolveApiBase();
+
+/** Pipeline / API status values (must match server check constraint). */
+const CANDIDATE_STATUSES = [
+    "Applied",
+    "Screening",
+    "Interview",
+    "Offer",
+    "Hired",
+    "Rejected",
+];
 
 const PROMPT_SCHEDULE_INTERVIEW =
     "I need to schedule an interview. I'll provide the candidate name, interviewer, and preferred date/time options.";
@@ -18,9 +53,73 @@ const PROMPT_OPEN_JOBS_ONLY =
 const PROMPT_SCREENING_SUMMARY =
     "Summarize the top candidates currently in Screening status: who they are, which roles they applied for, and any notable signals from the pipeline.";
 
+/** Curated skills for JD Builder (Naukri-style tags). */
+const JD_SKILL_BANK = [
+    "Python",
+    "FastAPI",
+    "Django",
+    "Flask",
+    "Pydantic",
+    "OpenAPI",
+    "REST APIs",
+    "GraphQL",
+    "PostgreSQL",
+    "MySQL",
+    "SQL",
+    "SQLAlchemy",
+    "Alembic",
+    "async Python",
+    "pytest",
+    "Docker",
+    "Kubernetes",
+    "CI/CD",
+    "Terraform",
+    "AWS",
+    "GCP",
+    "Azure",
+    "Redis",
+    "Kafka",
+    "RabbitMQ",
+    "TypeScript",
+    "JavaScript",
+    "React",
+    "Vue",
+    "Node.js",
+    "Java",
+    "Spring Boot",
+    "Go",
+    "Rust",
+    "C#",
+    ".NET",
+    "MongoDB",
+    "Elasticsearch",
+    "Git",
+    "Linux",
+    "System design",
+    "ML / AI",
+    "PyTorch",
+    "TensorFlow",
+];
+
+const JD_SENIORITY_LABELS = {
+    junior: "Junior",
+    mid: "Mid-level",
+    senior: "Senior",
+    staff: "Staff",
+    lead: "Lead",
+};
+
+const JD_REMOTE_COPY = {
+    remote_friendly:
+        "We are remote-friendly and welcome candidates in overlapping time zones; we support flexible, inclusive ways of working.",
+    hybrid: "This is a hybrid role combining focused remote work with intentional in-person collaboration.",
+    onsite: "This role is primarily on-site; we will discuss commuting and relocation support as needed.",
+};
+
 // ----- State -----
 let sessionId = crypto.randomUUID().replace(/-/g, "");
 let isWaiting = false;
+let jdSkillBankRendered = false;
 
 // ----- DOM Refs -----
 const chatMessages   = document.getElementById("chat-messages");
@@ -41,7 +140,10 @@ document.addEventListener("DOMContentLoaded", () => {
     setupCandidateForm();
     setupRefreshButtons();
     setupThemeToggle();
-    
+    setupJdBuilder();
+    setupJobJdDialog();
+    setupCandidateDetailDialog();
+
     // Global click-to-copy disabled in favor of inline onclick attributes
 });
 
@@ -88,6 +190,7 @@ function setActiveView(view) {
     if (view === "jobs") loadJobs();
     if (view === "pipeline") loadPipeline();
     if (view === "add-candidate") loadAddCandidateForm();
+    if (view === "jd-builder") onEnterJdBuilder();
 }
 
 function setupNavigation() {
@@ -101,6 +204,12 @@ function openChatWithPrompt(text) {
     chatInput.value = text;
     chatInput.dispatchEvent(new Event("input"));
     chatInput.focus();
+}
+
+function openJdBuilder() {
+    setActiveView("jd-builder");
+    const t = document.getElementById("jd-title");
+    if (t) t.focus();
 }
 
 function refreshCurrentView() {
@@ -137,7 +246,7 @@ function setupQuickPanel() {
     if (!root) return;
 
     appendQuickSection(root, "Ask AI about…", [
-        { label: "Create job description", fn: () => openChatWithPrompt(JD_STARTER_PROMPT) },
+        { label: "Create job description", fn: () => openJdBuilder() },
         { label: "Schedule an interview", fn: () => openChatWithPrompt(PROMPT_SCHEDULE_INTERVIEW) },
         { label: "Email a candidate", fn: () => openChatWithPrompt(PROMPT_EMAIL_CANDIDATE) },
         { label: "Update pipeline status", fn: () => openChatWithPrompt(PROMPT_UPDATE_STATUS) },
@@ -173,6 +282,9 @@ async function checkApiStatus() {
     } catch {
         dot.className = "status-dot offline";
         text.textContent = "API Offline";
+    }
+    if (apiStatus) {
+        apiStatus.title = `Trying ${API_BASE}/health — open UI from http://127.0.0.1:8000/ or run Uvicorn on port 8000`;
     }
 }
 
@@ -214,6 +326,10 @@ function setupChat() {
 function setupSuggestions() {
     document.querySelectorAll(".suggestion").forEach(btn => {
         btn.addEventListener("click", () => {
+            if (btn.dataset.openView === "jd-builder") {
+                openJdBuilder();
+                return;
+            }
             if (btn.dataset.openView) {
                 setActiveView(btn.dataset.openView);
                 return;
@@ -265,7 +381,14 @@ async function sendMessage() {
         }
     } catch (err) {
         typingEl.remove();
-        appendMessage("assistant", `⚠️ Could not reach the API. Is the server running?\n\n${err.message}`);
+        appendMessage(
+            "assistant",
+            `⚠️ Could not reach the API at **${API_BASE}**.\n\n` +
+                `Start the server from the project root:\n` +
+                `\`uvicorn hiring_assistant.main:app --reload --host 127.0.0.1 --port 8000\`\n\n` +
+                `Or open the app at **http://127.0.0.1:8000/** (same origin as the API).\n\n` +
+                `(${err.message})`
+        );
     }
 
     isWaiting = false;
@@ -403,7 +526,7 @@ function getWelcomeHTML() {
         <h2>Welcome to HireAI</h2>
         <p>I can help you manage your entire recruitment pipeline. Try one of these:</p>
         <div class="suggestions">
-            <button class="suggestion" data-prompt="Create a Job Description for a Senior Python Engineer focusing on FastAPI and PostgreSQL">📝 Create a Job Description</button>
+            <button type="button" class="suggestion" data-open-view="jd-builder">📝 Create a Job Description</button>
             <button class="suggestion" data-prompt="Show me all open jobs">📋 List Open Jobs</button>
             <button class="suggestion" data-prompt="Show me the current hiring pipeline">👥 View Hiring Pipeline</button>
             <button type="button" class="suggestion" data-open-view="add-candidate">➕ Add a Candidate</button>
@@ -435,7 +558,7 @@ async function loadAddCandidateForm() {
         sel.innerHTML = "";
         if (jobs.length === 0) {
             sel.innerHTML =
-                '<option value="">No open jobs — create one in Chat or reopen a closed job</option>';
+                '<option value="">No open jobs — use JD Builder, Chat, or reopen a closed job</option>';
             return;
         }
         sel.appendChild(new Option("Select an open job…", ""));
@@ -489,6 +612,290 @@ function setupCandidateForm() {
 }
 
 // =============================================================================
+// JD Builder
+// =============================================================================
+
+function jdFeedback(msg, kind) {
+    const el = document.getElementById("jd-builder-feedback");
+    if (!el) return;
+    el.textContent = msg || "";
+    el.className = "form-feedback" + (kind === "error" ? " error" : kind === "success" ? " success" : "");
+}
+
+function cycleJdChipState(btn) {
+    const order = ["off", "must", "nice"];
+    const cur = btn.getAttribute("data-state") || "off";
+    const i = order.indexOf(cur);
+    const next = order[(i + 1) % order.length];
+    btn.setAttribute("data-state", next);
+    btn.setAttribute("aria-pressed", next === "off" ? "false" : "true");
+}
+
+function collectJdSkillsFromDom() {
+    const must = [];
+    const nice = [];
+    document.querySelectorAll("#jd-skill-bank .jd-chip").forEach((btn) => {
+        const s = btn.getAttribute("data-skill");
+        const st = btn.getAttribute("data-state");
+        if (!s) return;
+        if (st === "must") must.push(s);
+        else if (st === "nice") nice.push(s);
+    });
+    return { must, nice };
+}
+
+function buildJdTemplateText() {
+    const title = document.getElementById("jd-title")?.value.trim() || "";
+    if (!title) return null;
+
+    const seniority = document.getElementById("jd-seniority")?.value || "senior";
+    const remote = document.getElementById("jd-remote")?.value || "remote_friendly";
+    const companyNotes = document.getElementById("jd-company-notes")?.value.trim() || "";
+    const { must, nice } = collectJdSkillsFromDom();
+
+    const senLabel = JD_SENIORITY_LABELS[seniority] || seniority;
+    const remotePara = JD_REMOTE_COPY[remote] || "";
+
+    const stackLine =
+        must.length > 0
+            ? `You'll work hands-on with **${must.join(", ")}**` +
+              (nice.length ? `; exposure to **${nice.join(", ")}** is a plus.` : ".")
+            : "We'll align on technical expectations during the process; bring your strongest relevant experience.";
+
+    let desc = "";
+    if (companyNotes) {
+        desc += companyNotes.trim() + "\n\n";
+    }
+    desc += `We're hiring a **${senLabel} ${title}**. ${remotePara}\n\n`;
+    desc += "## About the role\n\n";
+    desc +=
+        "You'll design, build, and operate reliable software with a pragmatic eye on quality and delivery. ";
+    desc += stackLine + "\n\n";
+    desc += "## What you will do\n\n";
+    desc += "- Own features and fixes end-to-end: design, implementation, tests, and rollout.\n";
+    desc += "- Collaborate in code review and help keep our APIs and data layer maintainable.\n";
+    desc += "- Debug production issues calmly and improve observability where it matters.\n";
+    desc += "- Partner with product and peers; communicate tradeoffs clearly and respectfully.\n\n";
+    if (must.length > 0) {
+        desc += "## Tech stack & themes\n\n";
+        desc += `We care about real depth in: **${must.join(", ")}**`;
+        if (nice.length) desc += `. Also valued: **${nice.join(", ")}**.`;
+        desc += "\n\n";
+    }
+    desc += "## What good looks like (first 6 months)\n\n";
+    desc += "- You've shipped meaningful changes to production and earned trust in your area.\n";
+    desc += "- You've improved tests, observability, or developer experience where it was needed.\n";
+    desc +=
+        "- You've built relationships across the team and contributed to inclusive, candid feedback.\n";
+
+    const requirements = [];
+    if (["senior", "staff", "lead"].includes(seniority)) {
+        requirements.push(
+            `${seniority === "senior" ? "Roughly 5+ years" : "Several years"} of professional experience shipping production services or equivalent depth.`
+        );
+        requirements.push(
+            "Comfort owning API and data-layer design, code review, mentoring or leveling up peers, and production debugging."
+        );
+    } else if (seniority === "mid") {
+        requirements.push("Solid experience shipping software in team settings, with growth toward ownership.");
+    } else {
+        requirements.push("Foundational skills and enthusiasm to grow with structured support from the team.");
+    }
+    must.forEach((s) => {
+        requirements.push(`Hands-on experience with ${s}.`);
+    });
+    requirements.push("Clear written and spoken communication; inclusive collaboration across differences.");
+    nice.forEach((s) => {
+        requirements.push(`Nice to have: ${s}.`);
+    });
+
+    return { description: desc, requirements };
+}
+
+function renderJdSkillBankOnce() {
+    const bank = document.getElementById("jd-skill-bank");
+    if (!bank || jdSkillBankRendered) return;
+    jdSkillBankRendered = true;
+    JD_SKILL_BANK.forEach((skill) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "jd-chip";
+        btn.setAttribute("data-skill", skill);
+        btn.setAttribute("data-state", "off");
+        btn.setAttribute("aria-pressed", "false");
+        btn.textContent = skill;
+        btn.title = "Click: off → must-have → nice-to-have → off";
+        btn.addEventListener("click", () => cycleJdChipState(btn));
+        bank.appendChild(btn);
+    });
+}
+
+function filterJdSkillChips() {
+    const q = (document.getElementById("jd-skill-filter")?.value || "").trim().toLowerCase();
+    document.querySelectorAll("#jd-skill-bank .jd-chip").forEach((btn) => {
+        const skill = (btn.getAttribute("data-skill") || "").toLowerCase();
+        btn.classList.toggle("jd-chip-hidden", q.length > 0 && !skill.includes(q));
+    });
+}
+
+function addJdCustomSkill() {
+    const input = document.getElementById("jd-custom-skill");
+    const bank = document.getElementById("jd-skill-bank");
+    if (!input || !bank) return;
+    const raw = input.value.trim();
+    if (!raw) return;
+    const exists = [...bank.querySelectorAll(".jd-chip")].some(
+        (b) => (b.getAttribute("data-skill") || "").toLowerCase() === raw.toLowerCase()
+    );
+    if (exists) {
+        input.value = "";
+        return;
+    }
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "jd-chip";
+    btn.setAttribute("data-skill", raw);
+    btn.setAttribute("data-state", "must");
+    btn.setAttribute("aria-pressed", "true");
+    btn.textContent = raw;
+    btn.title = "Click: off → must-have → nice-to-have → off";
+    btn.addEventListener("click", () => cycleJdChipState(btn));
+    bank.appendChild(btn);
+    input.value = "";
+}
+
+function applyJdTemplateToPreview() {
+    jdFeedback("");
+    const built = buildJdTemplateText();
+    if (!built) {
+        jdFeedback("Enter a job title first.", "error");
+        return;
+    }
+    document.getElementById("jd-preview-description").value = built.description;
+    document.getElementById("jd-preview-requirements").value = built.requirements.join("\n");
+}
+
+function onEnterJdBuilder() {
+    renderJdSkillBankOnce();
+}
+
+async function jdPolishWithAi() {
+    jdFeedback("");
+    const title = document.getElementById("jd-title")?.value.trim() || "";
+    if (!title) {
+        jdFeedback("Enter a job title first.", "error");
+        return;
+    }
+    const seniority = document.getElementById("jd-seniority")?.value || "senior";
+    const remote_policy = document.getElementById("jd-remote")?.value || "remote_friendly";
+    const company_notes = document.getElementById("jd-company-notes")?.value.trim() || null;
+    const { must, nice } = collectJdSkillsFromDom();
+    const draft_description = document.getElementById("jd-preview-description")?.value || "";
+    const reqText = document.getElementById("jd-preview-requirements")?.value || "";
+    const draft_requirements = reqText
+        .split("\n")
+        .map((l) => l.trim())
+        .filter(Boolean);
+
+    const btn = document.getElementById("jd-btn-polish");
+    if (btn) {
+        btn.disabled = true;
+        btn.textContent = "Polishing…";
+    }
+    try {
+        const res = await fetch(`${API_BASE}/jd/polish`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                title,
+                seniority,
+                remote_policy,
+                must_have: must,
+                nice_to_have: nice,
+                company_notes,
+                draft_description: draft_description || null,
+                draft_requirements: draft_requirements.length ? draft_requirements : null,
+            }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            jdFeedback(formatApiDetail(data.detail) || "Polish failed", "error");
+            return;
+        }
+        if (data.title) document.getElementById("jd-title").value = data.title;
+        document.getElementById("jd-preview-description").value = data.description || "";
+        document.getElementById("jd-preview-requirements").value = (data.requirements || []).join("\n");
+        jdFeedback("Preview updated with AI polish. Review and click Save when ready.", "success");
+    } catch (err) {
+        jdFeedback(err.message || "Network error", "error");
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.textContent = "Polish with AI";
+        }
+    }
+}
+
+async function jdSaveJob() {
+    jdFeedback("");
+    const title = document.getElementById("jd-title")?.value.trim() || "";
+    if (!title) {
+        jdFeedback("Enter a job title first.", "error");
+        return;
+    }
+    const description = document.getElementById("jd-preview-description")?.value || "";
+    const reqText = document.getElementById("jd-preview-requirements")?.value || "";
+    const requirements = reqText
+        .split("\n")
+        .map((l) => l.trim())
+        .filter(Boolean);
+
+    const btn = document.getElementById("jd-btn-save");
+    if (btn) {
+        btn.disabled = true;
+        btn.textContent = "Saving…";
+    }
+    try {
+        const res = await fetch(`${API_BASE}/jobs`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ title, description, requirements }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            jdFeedback(formatApiDetail(data.detail) || "Save failed", "error");
+            return;
+        }
+        jdFeedback(
+            `${data.message} Job ID: ${data.job_id}. Open the Jobs tab to manage status.`,
+            "success"
+        );
+    } catch (err) {
+        jdFeedback(err.message || "Network error", "error");
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.textContent = "Save job to database";
+        }
+    }
+}
+
+function setupJdBuilder() {
+    renderJdSkillBankOnce();
+    document.getElementById("jd-btn-template")?.addEventListener("click", applyJdTemplateToPreview);
+    document.getElementById("jd-btn-polish")?.addEventListener("click", jdPolishWithAi);
+    document.getElementById("jd-btn-save")?.addEventListener("click", jdSaveJob);
+    document.getElementById("jd-skill-filter")?.addEventListener("input", filterJdSkillChips);
+    document.getElementById("jd-add-custom")?.addEventListener("click", addJdCustomSkill);
+    document.getElementById("jd-custom-skill")?.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+            e.preventDefault();
+            addJdCustomSkill();
+        }
+    });
+}
+
+// =============================================================================
 // Jobs
 // =============================================================================
 
@@ -500,6 +907,220 @@ function setupRefreshButtons() {
 function jobStatusLabel(status) {
     if (!status) return "";
     return status.charAt(0).toUpperCase() + status.slice(1).toLowerCase();
+}
+
+function setupJobJdDialog() {
+    const dlg = document.getElementById("job-jd-dialog");
+    if (!dlg) return;
+    dlg.addEventListener("click", (e) => {
+        if (e.target === dlg) dlg.close();
+    });
+}
+
+async function viewJobJd(jobId) {
+    const dlg = document.getElementById("job-jd-dialog");
+    if (!dlg) return;
+    try {
+        const res = await fetch(`${API_BASE}/jobs/${jobId}`);
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            alert(formatApiDetail(data.detail) || "Could not load job");
+            return;
+        }
+        document.getElementById("job-jd-dialog-title").textContent = data.title || "";
+        const st = (data.status || "open").toLowerCase();
+        const statusEl = document.getElementById("job-jd-dialog-status");
+        statusEl.textContent = jobStatusLabel(st);
+        statusEl.className = "job-jd-dialog-status job-status " + st;
+        document.getElementById("job-jd-dialog-id").textContent = `ID: ${data.job_id}`;
+        const descEl = document.getElementById("job-jd-dialog-description");
+        const raw = (data.description || "").trim();
+        if (typeof marked !== "undefined" && typeof marked.parse === "function") {
+            descEl.innerHTML = raw ? marked.parse(raw) : "<p><em>No description.</em></p>";
+        } else {
+            descEl.textContent = raw || "No description.";
+        }
+        const ul = document.getElementById("job-jd-dialog-requirements");
+        ul.innerHTML = "";
+        const reqs = data.requirements || [];
+        if (reqs.length === 0) {
+            const li = document.createElement("li");
+            li.innerHTML = "<em>None listed.</em>";
+            ul.appendChild(li);
+        } else {
+            reqs.forEach((r) => {
+                const li = document.createElement("li");
+                li.textContent = r;
+                ul.appendChild(li);
+            });
+        }
+        dlg.showModal();
+    } catch (err) {
+        alert(err.message || "Could not load job");
+    }
+}
+
+// ----- Candidate detail (pipeline) -----
+let candidateDetailCurrentId = null;
+
+function fillCandidateStatusSelectOnce() {
+    const sel = document.getElementById("candidate-detail-status");
+    if (!sel || sel.dataset.populated === "1") return;
+    sel.innerHTML = CANDIDATE_STATUSES.map(
+        (s) => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`
+    ).join("");
+    sel.dataset.populated = "1";
+}
+
+async function populateCandidateJobSelect(selectedJobId) {
+    const sel = document.getElementById("candidate-detail-job");
+    if (!sel) return;
+    sel.innerHTML = '<option value="">No job linked</option>';
+    try {
+        const res = await fetch(`${API_BASE}/jobs/data`);
+        const data = await res.json().catch(() => ({}));
+        const jobs = data.jobs || [];
+        jobs.forEach((j) => {
+            const opt = document.createElement("option");
+            opt.value = j.job_id;
+            opt.textContent = j.title || j.job_id;
+            sel.appendChild(opt);
+        });
+    } catch {
+        /* keep empty list besides "No job linked" */
+    }
+    sel.value = selectedJobId || "";
+}
+
+function setupCandidateDetailDialog() {
+    const dlg = document.getElementById("candidate-detail-dialog");
+    if (!dlg) return;
+    fillCandidateStatusSelectOnce();
+    dlg.addEventListener("click", (e) => {
+        if (e.target === dlg) dlg.close();
+    });
+    document.getElementById("candidate-detail-btn-close")?.addEventListener("click", () => dlg.close());
+    document.getElementById("candidate-detail-btn-save")?.addEventListener("click", saveCandidateDetailFromDialog);
+}
+
+function setCandidateDetailFeedback(text, kind) {
+    const el = document.getElementById("candidate-detail-feedback");
+    if (!el) return;
+    el.textContent = text || "";
+    el.classList.remove("error", "success");
+    if (kind === "error") el.classList.add("error");
+    if (kind === "success") el.classList.add("success");
+}
+
+function applyCandidateDetailToForm(c) {
+    document.getElementById("candidate-detail-title").textContent = c.name || "Candidate";
+    const pill = document.getElementById("candidate-detail-status-pill");
+    if (pill) {
+        const st = (c.status || "Applied").toLowerCase().replace(/\s+/g, "");
+        pill.textContent = c.status || "";
+        pill.className = "status-pill " + st;
+    }
+    document.getElementById("candidate-detail-id").textContent = `ID: ${c.candidate_id}`;
+    document.getElementById("candidate-detail-name").value = c.name || "";
+    document.getElementById("candidate-detail-email").value = c.email || "";
+    document.getElementById("candidate-detail-phone").value = c.phone || "";
+    document.getElementById("candidate-detail-status").value = c.status || "Applied";
+    document.getElementById("candidate-detail-notes").value = c.notes || "";
+    document.getElementById("candidate-detail-interview-flag").textContent = c.interview_scheduled
+        ? "Yes"
+        : "No";
+    const whenEl = document.getElementById("candidate-detail-interview-when");
+    if (whenEl) {
+        whenEl.textContent = c.interview_datetime
+            ? c.interview_datetime
+            : "Not set";
+    }
+}
+
+async function openCandidateDetail(candidateId) {
+    const dlg = document.getElementById("candidate-detail-dialog");
+    if (!dlg) return;
+    candidateDetailCurrentId = candidateId;
+    setCandidateDetailFeedback("Loading…", null);
+    dlg.showModal();
+    try {
+        const res = await fetch(`${API_BASE}/candidates/${candidateId}`);
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            setCandidateDetailFeedback(formatApiDetail(data.detail) || "Could not load candidate", "error");
+            return;
+        }
+        setCandidateDetailFeedback("", null);
+        applyCandidateDetailToForm(data);
+        await populateCandidateJobSelect(data.job_id || "");
+    } catch (err) {
+        setCandidateDetailFeedback(err.message || "Could not load candidate", "error");
+    }
+}
+
+async function saveCandidateDetailFromDialog() {
+    const id = candidateDetailCurrentId;
+    if (!id) return;
+    const btn = document.getElementById("candidate-detail-btn-save");
+    if (btn) {
+        btn.disabled = true;
+        btn.textContent = "Saving…";
+    }
+    setCandidateDetailFeedback("", null);
+    const jobSel = document.getElementById("candidate-detail-job");
+    const jobVal = (jobSel && jobSel.value.trim()) || null;
+    const body = {
+        name: document.getElementById("candidate-detail-name").value.trim(),
+        email: document.getElementById("candidate-detail-email").value.trim(),
+        phone: document.getElementById("candidate-detail-phone").value.trim(),
+        status: document.getElementById("candidate-detail-status").value,
+        notes: document.getElementById("candidate-detail-notes").value,
+        job_id: jobVal,
+    };
+    try {
+        const res = await fetch(`${API_BASE}/candidates/${id}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            setCandidateDetailFeedback(formatApiDetail(data.detail) || "Save failed", "error");
+            return;
+        }
+        setCandidateDetailFeedback("Saved.", "success");
+        applyCandidateDetailToForm(data);
+        loadPipeline();
+    } catch (err) {
+        setCandidateDetailFeedback(err.message || "Save failed", "error");
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.textContent = "Save changes";
+        }
+    }
+}
+
+async function deleteJob(jobId, title) {
+    const label = title || jobId;
+    if (
+        !confirm(
+            `Delete job "${label}"?\n\nCandidates linked to this role keep their profile; the job link on their record is cleared.`
+        )
+    ) {
+        return;
+    }
+    try {
+        const res = await fetch(`${API_BASE}/jobs/${jobId}`, { method: "DELETE" });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            alert(formatApiDetail(data.detail) || "Delete failed");
+            return;
+        }
+        loadJobs();
+    } catch (err) {
+        alert(err.message || "Delete failed");
+    }
 }
 
 async function patchJobStatus(jobId, status) {
@@ -530,7 +1151,8 @@ async function loadJobs() {
         const jobs = data.jobs || [];
 
         if (jobs.length === 0) {
-            grid.innerHTML = '<div class="empty-state">No jobs found. Create one via chat!</div>';
+            grid.innerHTML =
+                '<div class="empty-state">No jobs found. Use <strong>JD Builder</strong> in the sidebar or ask in Chat.</div>';
             return;
         }
 
@@ -541,11 +1163,11 @@ async function loadJobs() {
             const card = document.createElement("div");
             card.className = "job-card";
 
-            let actionsHtml = "";
+            let statusBtnHtml = "";
             if (status === "closed") {
-                actionsHtml = `<button type="button" class="btn btn-secondary" data-action="open">Mark open</button>`;
+                statusBtnHtml = `<button type="button" class="btn btn-secondary" data-action="open">Mark open</button>`;
             } else {
-                actionsHtml = `<button type="button" class="btn btn-secondary" data-action="closed">Mark closed</button>`;
+                statusBtnHtml = `<button type="button" class="btn btn-secondary" data-action="closed">Mark closed</button>`;
             }
 
             card.innerHTML = `
@@ -554,8 +1176,16 @@ async function loadJobs() {
                     <span class="job-status ${status}" title="Job status">${escapeHtml(label)}</span>
                 </div>
                 <div class="job-id">ID: ${escapeHtml(j.job_id)}</div>
-                <div class="job-card-actions">${actionsHtml}</div>
+                <div class="job-card-actions">
+                    <button type="button" class="btn btn-ghost" data-act="view">View JD</button>
+                    <button type="button" class="btn btn-danger" data-act="delete">Delete</button>
+                    ${statusBtnHtml}
+                </div>
             `;
+            card.querySelector("[data-act='view']")?.addEventListener("click", () => viewJobJd(j.job_id));
+            card.querySelector("[data-act='delete']")?.addEventListener("click", () =>
+                deleteJob(j.job_id, j.title || "")
+            );
             const btn = card.querySelector("[data-action]");
             if (btn) {
                 btn.addEventListener("click", () =>
@@ -572,6 +1202,27 @@ async function loadJobs() {
 // =============================================================================
 // Pipeline
 // =============================================================================
+
+async function deletePipelineCandidate(candidateId) {
+    if (
+        !confirm(
+            "Permanently delete this candidate? Their email and interview history rows for this profile are removed as well."
+        )
+    ) {
+        return;
+    }
+    try {
+        const res = await fetch(`${API_BASE}/candidates/${candidateId}`, { method: "DELETE" });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            alert(formatApiDetail(data.detail) || "Delete failed");
+            return;
+        }
+        loadPipeline();
+    } catch (err) {
+        alert(err.message || "Delete failed");
+    }
+}
 
 async function loadPipeline() {
     const container = document.getElementById("pipeline-content");
@@ -598,6 +1249,7 @@ async function loadPipeline() {
                     <th>Status</th>
                     <th>Role</th>
                     <th>ID</th>
+                    <th>Actions</th>
                 </tr>
             </thead>
             <tbody>
@@ -607,23 +1259,53 @@ async function loadPipeline() {
             const match = line.match(/- (.+?) \[(.+?)\] \(Role: (.+?)\) \| ID: (.+)/);
             if (!match) return;
             const [, name, status, role, id] = match;
+            const cid = id.trim();
             const statusClass = status.toLowerCase().replace(/\s+/g, "");
             html += `
-                <tr>
+                <tr class="pipeline-candidate-row" data-candidate-id="${escapeHtml(cid)}">
                     <td><strong>${escapeHtml(name)}</strong></td>
-                    <td><span class="status-pill ${statusClass}">${status}</span></td>
+                    <td><span class="status-pill ${statusClass}">${escapeHtml(status)}</span></td>
                     <td>${escapeHtml(role)}</td>
-                    <td class="candidate-id-cell" title="${id.trim()}" onclick="
-                        navigator.clipboard.writeText('${id.trim()}');
-                        this.textContent='Copied!';
-                        setTimeout(()=>this.textContent='${id.trim().slice(0,8)}…',1500);
-                    ">${id.trim().slice(0, 8)}…</td>
+                    <td class="candidate-id-cell" title="${escapeHtml(cid)}" data-copy-id="${escapeHtml(cid)}">${escapeHtml(cid.slice(0, 8))}…</td>
+                    <td class="pipeline-actions-cell">
+                        <button type="button" class="btn btn-danger pipeline-delete-btn" data-delete-candidate="${escapeHtml(cid)}">Delete</button>
+                    </td>
                 </tr>
             `;
         });
 
         html += `</tbody></table>`;
         container.innerHTML = html;
+
+        const table = container.querySelector(".pipeline-table");
+        if (table) {
+            table.addEventListener("click", (e) => {
+                const delBtn = e.target.closest("[data-delete-candidate]");
+                if (delBtn) {
+                    const candidateId = delBtn.getAttribute("data-delete-candidate");
+                    if (candidateId) deletePipelineCandidate(candidateId);
+                    return;
+                }
+                const copyCell = e.target.closest(".candidate-id-cell[data-copy-id]");
+                if (copyCell) {
+                    const uuid = copyCell.getAttribute("data-copy-id");
+                    if (uuid) {
+                        navigator.clipboard.writeText(uuid);
+                        const prev = copyCell.textContent;
+                        copyCell.textContent = "Copied!";
+                        setTimeout(() => {
+                            copyCell.textContent = prev;
+                        }, 1500);
+                    }
+                    return;
+                }
+                const row = e.target.closest("tr[data-candidate-id]");
+                if (row) {
+                    const openId = row.getAttribute("data-candidate-id");
+                    if (openId) openCandidateDetail(openId);
+                }
+            });
+        }
 
     } catch (err) {
         container.innerHTML = `<div class="empty-state">⚠️ Failed to load pipeline: ${err.message}</div>`;

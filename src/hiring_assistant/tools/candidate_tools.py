@@ -3,7 +3,8 @@ Candidate tools to manage candidates in AlloyDB.
 """
 
 import asyncio
-from typing import Any, List, Optional, Tuple
+import datetime as dt
+from typing import Any, Dict, List, Optional, Tuple
 
 import asyncpg
 
@@ -16,6 +17,10 @@ from hiring_assistant.validation.candidate_fields import (
     normalize_phone_optional,
     validate_candidate_email,
     validate_phone_normalized,
+)
+
+ALLOWED_CANDIDATE_STATUSES = frozenset(
+    {"Applied", "Screening", "Interview", "Offer", "Hired", "Rejected"}
 )
 
 
@@ -46,6 +51,20 @@ async def insert_candidate_record(
             job_id,
         )
         return row["candidate_id"]
+
+
+async def delete_candidate_record(candidate_id: str) -> bool:
+    """
+    Delete a candidate by id. Related communications and interview_logs rows
+    are removed via ON DELETE CASCADE.
+    """
+    pool = await get_db_pool()
+    async with pool.acquire() as conn:
+        result = await conn.execute(
+            "DELETE FROM candidates WHERE candidate_id = $1::uuid",
+            candidate_id,
+        )
+    return result == "DELETE 1"
 
 
 async def add_candidate(name: str, email: str, phone: Optional[str], job_id: str) -> str:
@@ -168,28 +187,32 @@ def _status_change_email(
     return templates[new_status]
 
 
-async def update_status(candidate_id: str, new_status: str) -> str:
+async def update_status(
+    candidate_id: str,
+    new_status: str,
+    notify_candidate: bool = True,
+) -> str:
     """
     Updates the hiring pipeline status of a candidate.
 
-    After a successful update, sends a templated notification email to the candidate
-    via Gmail (when credentials are configured) and logs the message in communications.
+    When ``notify_candidate`` is True (default), sends the templated notification email
+    and logs it. Set ``notify_candidate`` to False when another agent (e.g. email_agent)
+    already sent a custom Gmail message for this transition so the candidate is not
+    emailed twice.
 
     Args:
         candidate_id: The UUID of the candidate.
         new_status: Must be one of ('Applied', 'Screening', 'Interview', 'Offer', 'Hired', 'Rejected').
+        notify_candidate: If True, send templated email + log_communication; if False, DB-only update.
 
     Returns:
         Status update confirmation, including whether the email was sent.
     """
-    valid_statuses = ('Applied', 'Screening', 'Interview', 'Offer', 'Hired', 'Rejected')
-    if new_status not in valid_statuses:
-        return f"Error: Invalid status. Must be one of {valid_statuses}."
+    if new_status not in ALLOWED_CANDIDATE_STATUSES:
+        return f"Error: Invalid status. Must be one of {tuple(sorted(ALLOWED_CANDIDATE_STATUSES))}."
         
     pool = await get_db_pool()
     async with pool.acquire() as conn:
-        import datetime as dt
-
         row = await conn.fetchrow(
             """
             UPDATE candidates SET status = $1, updated_at = $2
@@ -205,6 +228,12 @@ async def update_status(candidate_id: str, new_status: str) -> str:
 
         name = row["name"]
         email = row["email"]
+        if not notify_candidate:
+            return (
+                f"Successfully updated status for {name} to {new_status}. "
+                "No templated email sent (notify_candidate=false)."
+            )
+
         job_title: Optional[str] = None
         job_description: Optional[str] = None
         job_requirements: Optional[List[str]] = None
@@ -280,6 +309,176 @@ async def get_pipeline(job_id: Optional[str] = None) -> str:
             result.append(f"- {row['name']} [{row['status']}] (Role: {role}) | ID: {row['candidate_id']}")
             
         return "\n".join(result)
+
+
+def _candidate_record_to_dict(row: Any) -> Dict[str, Any]:
+    def iso(d: Any) -> Optional[str]:
+        if d is None:
+            return None
+        return d.isoformat()
+
+    jid = row["job_id"]
+    return {
+        "candidate_id": str(row["candidate_id"]),
+        "name": row["name"],
+        "email": row["email"],
+        "phone": row["phone"] or "",
+        "job_id": str(jid) if jid else None,
+        "job_title": row["job_title"] if row["job_title"] else None,
+        "status": row["status"],
+        "interview_scheduled": bool(row["interview_scheduled"]),
+        "interview_datetime": iso(row["interview_datetime"]),
+        "notes": row["notes"] or "",
+        "created_at": iso(row["created_at"]),
+        "updated_at": iso(row["updated_at"]),
+    }
+
+
+async def get_candidate_record(candidate_id: str) -> Optional[Dict[str, Any]]:
+    """Return candidate row as a dict for JSON APIs, or None if not found."""
+    pool = await get_db_pool()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """
+            SELECT c.candidate_id, c.name, c.email, c.phone, c.job_id, c.status,
+                   c.interview_scheduled, c.interview_datetime, c.notes,
+                   c.created_at, c.updated_at, j.title AS job_title
+            FROM candidates c
+            LEFT JOIN jobs j ON c.job_id = j.job_id
+            WHERE c.candidate_id = $1::uuid
+            """,
+            candidate_id,
+        )
+    if not row:
+        return None
+    return _candidate_record_to_dict(row)
+
+
+async def patch_candidate_record(
+    candidate_id: str, updates: Dict[str, Any]
+) -> Optional[Dict[str, Any]]:
+    """
+    Partial update by key. `updates` must be non-empty.
+    Returns updated candidate dict, or None if candidate not found.
+    Raises ValueError for validation errors; use message EMAIL_CONFLICT for 409.
+    """
+    pool = await get_db_pool()
+    now = dt.datetime.now(dt.UTC)
+    async with pool.acquire() as conn:
+        exists = await conn.fetchrow(
+            "SELECT candidate_id FROM candidates WHERE candidate_id = $1::uuid",
+            candidate_id,
+        )
+        if not exists:
+            return None
+
+        fragments: List[str] = []
+        vals: List[Any] = []
+        n = 1
+
+        if "name" in updates:
+            nm = (updates["name"] or "").strip()
+            if not nm:
+                raise ValueError("Name cannot be empty.")
+            fragments.append(f"name = ${n}")
+            vals.append(nm)
+            n += 1
+
+        if "email" in updates:
+            email_norm = validate_candidate_email(
+                updates["email"], settings.candidate_email_allowed_domains_set
+            )
+            dup = await conn.fetchrow(
+                """
+                SELECT 1 FROM candidates
+                WHERE LOWER(email) = LOWER($1) AND candidate_id <> $2::uuid
+                """,
+                email_norm,
+                candidate_id,
+            )
+            if dup:
+                raise ValueError("EMAIL_CONFLICT")
+            fragments.append(f"email = ${n}")
+            vals.append(email_norm)
+            n += 1
+
+        if "phone" in updates:
+            raw_phone = normalize_phone_optional(updates["phone"])
+            validate_phone_normalized(raw_phone)
+            phone_store = normalize_phone_for_storage(raw_phone)
+            fragments.append(f"phone = ${n}")
+            vals.append(phone_store)
+            n += 1
+
+        if "status" in updates:
+            st = updates["status"]
+            if st not in ALLOWED_CANDIDATE_STATUSES:
+                raise ValueError(
+                    "Invalid status. Must be one of: "
+                    + ", ".join(sorted(ALLOWED_CANDIDATE_STATUSES))
+                )
+            fragments.append(f"status = ${n}")
+            vals.append(st)
+            n += 1
+
+        if "notes" in updates:
+            note_val = updates["notes"]
+            fragments.append(f"notes = ${n}")
+            vals.append(None if note_val is None else str(note_val))
+            n += 1
+
+        if "job_id" in updates:
+            jid = updates["job_id"]
+            if jid is None:
+                fragments.append("job_id = NULL")
+            else:
+                job_ok = await conn.fetchrow(
+                    "SELECT 1 FROM jobs WHERE job_id = $1::uuid",
+                    jid,
+                )
+                if not job_ok:
+                    raise ValueError("Invalid job_id: no matching job.")
+                fragments.append(f"job_id = ${n}::uuid")
+                vals.append(jid)
+                n += 1
+
+        if not fragments:
+            row = await conn.fetchrow(
+                """
+                SELECT c.candidate_id, c.name, c.email, c.phone, c.job_id, c.status,
+                       c.interview_scheduled, c.interview_datetime, c.notes,
+                       c.created_at, c.updated_at, j.title AS job_title
+                FROM candidates c
+                LEFT JOIN jobs j ON c.job_id = j.job_id
+                WHERE c.candidate_id = $1::uuid
+                """,
+                candidate_id,
+            )
+            return _candidate_record_to_dict(row) if row else None
+
+        fragments.append(f"updated_at = ${n}")
+        vals.append(now)
+        n += 1
+        wid = n
+        vals.append(candidate_id)
+        sql = (
+            f"UPDATE candidates SET {', '.join(fragments)} "
+            f"WHERE candidate_id = ${wid}::uuid"
+        )
+        await conn.execute(sql, *vals)
+
+        row = await conn.fetchrow(
+            """
+            SELECT c.candidate_id, c.name, c.email, c.phone, c.job_id, c.status,
+                   c.interview_scheduled, c.interview_datetime, c.notes,
+                   c.created_at, c.updated_at, j.title AS job_title
+            FROM candidates c
+            LEFT JOIN jobs j ON c.job_id = j.job_id
+            WHERE c.candidate_id = $1::uuid
+            """,
+            candidate_id,
+        )
+        return _candidate_record_to_dict(row) if row else None
 
 
 async def get_candidate(candidate_id: str) -> str:
