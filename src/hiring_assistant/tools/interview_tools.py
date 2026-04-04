@@ -4,10 +4,14 @@ These manage interview records in the AlloyDB database natively, while the agent
 MCP tools simultaneously to actually schedule the events on Google Calendar.
 """
 
+import asyncio
 from typing import Optional
 from datetime import datetime, timedelta, timezone
 
 from hiring_assistant.db.connection import get_db_pool
+from hiring_assistant.integrations.gmail_client import send_gmail_message
+from hiring_assistant.tools.candidate_tools import get_candidate_record
+from hiring_assistant.tools.communication_tools import log_communication
 
 
 def _parse_iso_datetime(value: str) -> datetime:
@@ -122,23 +126,44 @@ async def create_interview_log(candidate_id: str, calendar_event_id: str, schedu
 
     pool = await get_db_pool()
     async with pool.acquire() as conn:
+        try:
+            exists = await conn.fetchrow(
+                "SELECT 1 AS ok FROM candidates WHERE candidate_id = $1::uuid",
+                candidate_id,
+            )
+        except Exception:
+            return (
+                f"Error: candidate_id is not a valid UUID or query failed: {candidate_id!r}. "
+                "Use search_candidates_by_name or get_candidate to obtain the real candidate_id from this database."
+            )
+        if not exists:
+            return (
+                f"Error: No candidate with id {candidate_id} exists in the database (cannot create interview log). "
+                "Do not invent UUIDs. Call search_candidates_by_name or get_candidate / get_pipeline to find the "
+                "correct candidate_id for this environment, then retry after creating the calendar event again if needed."
+            )
+
         # Also automatically update candidate status to 'Interview' and interview_scheduled to TRUE
         await conn.execute(
             """
             UPDATE candidates 
             SET status = 'Interview', interview_scheduled = TRUE, interview_datetime = $1, updated_at = NOW() 
-            WHERE candidate_id = $2
+            WHERE candidate_id = $2::uuid
             """,
-            dt_obj, candidate_id
+            dt_obj,
+            candidate_id,
         )
-        
+
         row = await conn.fetchrow(
             """
             INSERT INTO interview_logs (candidate_id, calendar_event_id, scheduled_at, interviewer, status)
-            VALUES ($1, $2, $3, $4, 'scheduled')
+            VALUES ($1::uuid, $2, $3, $4, 'scheduled')
             RETURNING log_id
             """,
-            candidate_id, calendar_event_id, dt_obj, interviewer
+            candidate_id,
+            calendar_event_id,
+            dt_obj,
+            interviewer,
         )
         return f"Successfully logged interview with ID: {row['log_id']}. Candidate status updated to 'Interview'."
 
@@ -219,3 +244,84 @@ async def get_interviews(candidate_id: Optional[str] = None) -> str:
                 f"Status: {row['status']} | Date: {row['scheduled_at']} | Log ID: {row['log_id']}"
             )
         return "\n".join(result)
+
+
+async def send_interview_scheduled_candidate_email(
+    candidate_id: str,
+    scheduled_at: str,
+    interviewer: str,
+    meet_link: str = "",
+    calendar_link: str = "",
+    job_title: Optional[str] = None,
+) -> str:
+    """
+    **Mandatory** after scheduling: email the candidate with interview time, Google Meet link, calendar link,
+    and invite them to reply by email. Call this **every time** you successfully run ``create_interview_log``
+    for a new interview (once per schedule, not twice).
+
+    Call **once** after ``create_interview_log`` succeeds for this scheduling (avoid duplicates).
+
+    Args:
+        candidate_id: UUID of the candidate.
+        scheduled_at: Interview start in ISO 8601 (same as used for the calendar event).
+        interviewer: Interviewer name or email (shown in the email).
+        meet_link: Google Meet join URL from ``create_calendar_event`` (may be empty).
+        calendar_link: HTML link to the Google Calendar event (may be empty).
+        job_title: Optional override; if omitted, loaded from the candidate's job assignment.
+    """
+    record = await get_candidate_record(candidate_id)
+    if not record:
+        return f"Error: No candidate found with ID {candidate_id}."
+
+    email = (record.get("email") or "").strip()
+    if not email:
+        return "Error: Candidate has no email address; cannot send interview notice."
+
+    name = (record.get("name") or "there").strip()
+    role = job_title if job_title is not None else (record.get("job_title") or "")
+    role = (role or "").strip()
+
+    try:
+        dt_obj = _parse_iso_datetime(scheduled_at)
+    except Exception:
+        return f"Error: Could not parse scheduled_at: {scheduled_at}"
+
+    when_str = dt_obj.strftime("%A, %B %d, %Y at %I:%M %p %Z").replace("  ", " ").strip()
+
+    subject_role = role if role else "your application"
+    subject = f"Interview scheduled — {subject_role}"
+
+    lines = [
+        f"Hi {name},",
+        "",
+        f"Your interview is scheduled for {when_str}.",
+        f"Interviewer: {interviewer}",
+        "",
+    ]
+    ml = (meet_link or "").strip()
+    if ml:
+        lines.append(f"Google Meet (video): {ml}")
+        lines.append("")
+    cl = (calendar_link or "").strip()
+    if cl:
+        lines.append(f"Calendar event: {cl}")
+        lines.append("")
+    lines.extend(
+        [
+            "Please reply to this email if you need a different time, have a conflict, or have any questions.",
+            "",
+            "Best regards,",
+            "Hiring Team",
+        ]
+    )
+    body = "\n".join(lines)
+
+    try:
+        await asyncio.to_thread(send_gmail_message, email, subject, body)
+    except Exception as exc:
+        return f"Error: Could not send email to {email}: {exc}"
+
+    log_result = await log_communication(
+        candidate_id, "interview_invite", subject, body
+    )
+    return f"Sent interview notification to {email}. {log_result}"
