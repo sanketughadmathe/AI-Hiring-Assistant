@@ -1,12 +1,13 @@
 import pytest
 import uuid
 from typing import Optional
-from hiring_assistant.tools.job_tools import create_job
+from hiring_assistant.tools.job_tools import create_job, delete_job_record
 from hiring_assistant.tools.candidate_tools import (
     add_candidate,
+    delete_candidate_record,
     update_status,
     get_pipeline,
-    get_candidate
+    get_candidate,
 )
 
 pytestmark = pytest.mark.asyncio
@@ -21,11 +22,11 @@ async def test_candidate_lifecycle():
     job_id = job_res.split("ID: ")[-1].strip()
     
     # 2. Add Candidate
-    email = f"test_{uuid.uuid4().hex[:6]}@example.com"
+    email = f"test_{uuid.uuid4().hex[:6]}@gmail.com"
     add_res = await add_candidate(
         name="Test Candidate",
         email=email,
-        phone="555-0000",
+        phone="+15551234567",
         job_id=job_id
     )
     assert "Successfully added candidate" in add_res
@@ -49,3 +50,6 @@ async def test_candidate_lifecycle():
     # 6. Verify Updated Status
     updated_res = await get_candidate(candidate_id)
     assert "Screening" in updated_res
+
+    assert await delete_candidate_record(candidate_id) is True
+    assert await delete_job_record(job_id) is True

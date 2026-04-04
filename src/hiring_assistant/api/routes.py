@@ -2,21 +2,35 @@
 FastAPI Routes for the Hiring Assistant.
 """
 
+import json
 import asyncpg
+from collections.abc import Mapping
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, field_validator
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, Tuple
 
 from google.genai import types
 
 from hiring_assistant.config import settings
-from hiring_assistant.tools.job_tools import list_jobs, list_jobs_records, get_job, update_job
+from hiring_assistant.tools.job_tools import (
+    create_job_record,
+    delete_job_record,
+    get_job_record,
+    list_jobs,
+    list_jobs_records,
+    update_job,
+)
+from hiring_assistant.services.jd_polish import JdPolishOutput, polish_jd
 from hiring_assistant.tools.candidate_tools import (
-    get_pipeline,
+    ALLOWED_CANDIDATE_STATUSES,
+    delete_candidate_record,
     get_candidate,
+    get_candidate_record,
+    get_pipeline,
     insert_candidate_record,
+    patch_candidate_record,
 )
 from hiring_assistant.validation.candidate_fields import (
     normalize_phone_for_storage,
@@ -30,6 +44,159 @@ import logging
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+
+def _format_tool_payload_value(val: Any) -> str:
+    if val is None:
+        return ""
+    if isinstance(val, (dict, list)):
+        return json.dumps(val, ensure_ascii=False, default=str)
+    return str(val).strip()
+
+
+def _coerce_response_mapping(resp: Any) -> Optional[dict[str, Any]]:
+    if resp is None:
+        return None
+    if isinstance(resp, dict):
+        return resp
+    if isinstance(resp, Mapping):
+        return dict(resp)
+    if hasattr(resp, "model_dump"):
+        try:
+            dumped = resp.model_dump(mode="python")
+            return dumped if isinstance(dumped, dict) else None
+        except Exception:
+            return None
+    return None
+
+
+def _string_from_function_response(fr) -> str:
+    """Serialize a tool result from a Gemini FunctionResponse for chat display."""
+    if fr is None:
+        return ""
+    resp = getattr(fr, "response", None)
+    resp = _coerce_response_mapping(resp) or resp
+    if resp is None:
+        return ""
+    if isinstance(resp, str):
+        return resp.strip()
+    if not isinstance(resp, dict):
+        return str(resp).strip()
+
+    if "output" in resp:
+        body = _format_tool_payload_value(resp["output"])
+        if body:
+            return body
+    if "result" in resp:
+        body = _format_tool_payload_value(resp["result"])
+        if body:
+            return body
+    if "error" in resp and resp["error"] is not None:
+        return f"Error: {resp['error']}"
+
+    non_null = {k: v for k, v in resp.items() if v is not None}
+    if len(non_null) == 1:
+        return _format_tool_payload_value(next(iter(non_null.values())))
+    if non_null:
+        return json.dumps(non_null, ensure_ascii=False, default=str)
+    return ""
+
+
+def _extract_reply_from_adk_event(event: Any) -> Tuple[str, str]:
+    """From one ADK Event: (latest non-partial text, latest tool output string)."""
+    last_text = ""
+    last_tool = ""
+    skip_partial_text = getattr(event, "partial", None) is True
+
+    get_frs = getattr(event, "get_function_responses", None)
+    if callable(get_frs):
+        for fr in get_frs():
+            t = _string_from_function_response(fr)
+            if t:
+                last_tool = t
+
+    # Always scan parts for function_response. `get_function_responses()` only
+    # reads `content`, not `message`, and we must not skip tool payloads on
+    # partial streaming chunks.
+    for parts_attr in ("content", "message"):
+        container = getattr(event, parts_attr, None)
+        parts = getattr(container, "parts", None) if container else None
+        if not parts:
+            continue
+        for part in parts:
+            fr = getattr(part, "function_response", None)
+            if fr:
+                t = _string_from_function_response(fr)
+                if t:
+                    last_tool = t
+            if not skip_partial_text:
+                tx = getattr(part, "text", None)
+                if tx:
+                    last_text = tx
+
+    return last_text, last_tool
+
+
+async def _try_fallback_tool_response(message: str) -> Optional[str]:
+    """
+    If the model/tools ran but the streamed ADK events had no extractable text,
+    answer simple read-only questions by calling the same DB helpers the tools use.
+    """
+    norm = (message or "").lower()
+    try:
+        if "pipeline" in norm and any(
+            t in norm
+            for t in (
+                "show",
+                "see",
+                "view",
+                "list",
+                "current",
+                "give",
+                "display",
+                "tell me",
+                "what's",
+                "what is",
+            )
+        ):
+            return await get_pipeline(None)
+        if "job" in norm and any(
+            t in norm for t in ("show", "list", "all", "every", "what", "which")
+        ):
+            if "open" in norm and "closed" not in norm and "draft" not in norm:
+                return await list_jobs("open")
+            return await list_jobs(None)
+    except Exception as exc:
+        logger.warning("Chat fallback DB read failed: %s", exc)
+    return None
+
+
+def _is_placeholder_assistant_text(text: str) -> bool:
+    """True when the model emitted junk JSON instead of a real reply (common with tool turns)."""
+    if text is None:
+        return True
+    t = str(text).strip()
+    if not t:
+        return True
+    if t in ("{}", "null", "None", "[]"):
+        return True
+    if (t.startswith("{") or t.startswith("[")) and (t.endswith("}") or t.endswith("]")):
+        try:
+            parsed = json.loads(t)
+        except json.JSONDecodeError:
+            return False
+        if parsed is None:
+            return True
+        if isinstance(parsed, list) and len(parsed) == 0:
+            return True
+        if isinstance(parsed, dict):
+            if not parsed:
+                return True
+            if list(parsed.keys()) == ["result"] and parsed.get("result") is None:
+                return True
+            if list(parsed.keys()) == ["output"] and parsed.get("output") is None:
+                return True
+    return False
 
 # -----------------
 # Request Models
@@ -56,6 +223,52 @@ class CreateCandidateResponse(BaseModel):
     candidate_id: str
 
 
+class DeleteCandidateResponse(BaseModel):
+    message: str
+
+
+class CandidateDetailResponse(BaseModel):
+    candidate_id: str
+    name: str
+    email: str
+    phone: str = ""
+    job_id: Optional[str] = None
+    job_title: Optional[str] = None
+    status: str
+    interview_scheduled: bool
+    interview_datetime: Optional[str] = None
+    notes: str = ""
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+
+
+class PatchCandidateRequest(BaseModel):
+    name: Optional[str] = Field(default=None, max_length=255)
+    email: Optional[str] = Field(default=None, max_length=255)
+    phone: Optional[str] = Field(default=None, max_length=40)
+    status: Optional[str] = Field(default=None, max_length=50)
+    notes: Optional[str] = Field(default=None)
+    job_id: Optional[str] = Field(default=None, max_length=36)
+
+    @field_validator("job_id", mode="before")
+    @classmethod
+    def empty_job_id_to_none(cls, v: Any) -> Any:
+        if v == "":
+            return None
+        return v
+
+    @field_validator("status")
+    @classmethod
+    def validate_status_optional(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        if v not in ALLOWED_CANDIDATE_STATUSES:
+            raise ValueError(
+                f"status must be one of: {', '.join(sorted(ALLOWED_CANDIDATE_STATUSES))}"
+            )
+        return v
+
+
 ALLOWED_JOB_STATUSES = frozenset({"open", "closed", "draft", "paused"})
 
 
@@ -79,24 +292,97 @@ class PatchJobResponse(BaseModel):
     message: str
 
 
+class CreateJobRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=255)
+    description: str = ""
+    requirements: List[str] = Field(default_factory=list)
+
+
+class CreateJobResponse(BaseModel):
+    message: str
+    job_id: str
+
+
+class JobDetailResponse(BaseModel):
+    job_id: str
+    title: str
+    description: str
+    requirements: List[str]
+    status: str
+
+
+class DeleteJobResponse(BaseModel):
+    message: str
+
+
+ALLOWED_SENIORITY = frozenset({"junior", "mid", "senior", "staff", "lead"})
+ALLOWED_REMOTE_POLICY = frozenset({"remote_friendly", "hybrid", "onsite"})
+
+
+class JdPolishRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=255)
+    seniority: str = Field(default="senior", max_length=50)
+    remote_policy: str = Field(default="remote_friendly", max_length=50)
+    must_have: List[str] = Field(default_factory=list)
+    nice_to_have: List[str] = Field(default_factory=list)
+    company_notes: Optional[str] = Field(default=None, max_length=2000)
+    draft_description: Optional[str] = None
+    draft_requirements: Optional[List[str]] = None
+
+    @field_validator("seniority")
+    @classmethod
+    def seniority_ok(cls, v: str) -> str:
+        s = v.strip().lower()
+        if s not in ALLOWED_SENIORITY:
+            raise ValueError(
+                f"seniority must be one of: {', '.join(sorted(ALLOWED_SENIORITY))}"
+            )
+        return s
+
+    @field_validator("remote_policy")
+    @classmethod
+    def remote_ok(cls, v: str) -> str:
+        s = v.strip().lower()
+        if s not in ALLOWED_REMOTE_POLICY:
+            raise ValueError(
+                f"remote_policy must be one of: {', '.join(sorted(ALLOWED_REMOTE_POLICY))}"
+            )
+        return s
+
+
+class JdPolishResponse(BaseModel):
+    title: str
+    description: str
+    requirements: List[str]
+
+
 # -----------------
 # Endpoints
 # -----------------
 
-@router.get("/")
-async def root():
-    """Root endpoint — API overview."""
+@router.get("/api")
+async def api_overview():
+    """Machine-readable API overview (UI is served at `/` when static files are mounted)."""
     return {
         "name": "AI Hiring Assistant API",
         "version": "1.0.0",
         "docs": "/docs",
+        "ui": "/",
         "endpoints": [
+            {"method": "GET",  "path": "/api",               "description": "This overview JSON"},
             {"method": "GET",  "path": "/health",            "description": "Health check"},
             {"method": "POST", "path": "/run",               "description": "Chat with the AI hiring assistant"},
             {"method": "GET",  "path": "/jobs",              "description": "List all jobs (text)"},
+            {"method": "POST", "path": "/jobs",             "description": "Create job (JD builder / API)"},
             {"method": "GET",  "path": "/jobs/data",        "description": "List jobs as JSON for forms"},
+            {"method": "GET",  "path": "/jobs/{job_id}",   "description": "Get one job (full JD JSON)"},
+            {"method": "DELETE", "path": "/jobs/{job_id}", "description": "Delete job (candidates job_id set null)"},
             {"method": "PATCH", "path": "/jobs/{job_id}",   "description": "Update job (e.g. status open/closed)"},
+            {"method": "POST", "path": "/jd/polish",        "description": "AI-polish JD from spec + optional draft"},
             {"method": "POST", "path": "/candidates",       "description": "Create candidate (validated)"},
+            {"method": "GET", "path": "/candidates/{candidate_id}", "description": "Get candidate (JSON for UI)"},
+            {"method": "PATCH", "path": "/candidates/{candidate_id}", "description": "Update candidate fields"},
+            {"method": "DELETE", "path": "/candidates/{candidate_id}", "description": "Delete candidate (cascades comms/logs)"},
             {"method": "GET",  "path": "/pipeline",          "description": "View the hiring pipeline"},
             {"method": "GET",  "path": "/candidate/{id}",    "description": "Get candidate details"},
         ]
@@ -141,6 +427,7 @@ async def run_agent(req: RunRequest):
         logger.warning(f"Could not explicitly check/create session: {e}")
     
     agent_response = ""
+    last_tool_output = ""
     try:
         async for event in runner.run_async(
             user_id=req.user_id, 
@@ -149,30 +436,24 @@ async def run_agent(req: RunRequest):
         ):
             logger.debug(f"Event type={type(event).__name__}, author={getattr(event, 'author', '?')}")
 
-            # ADK Event objects expose .content (the model's message)
-            event_content = getattr(event, "content", None)
-            if event_content and hasattr(event_content, "parts") and event_content.parts:
-                for part in event_content.parts:
-                    text = getattr(part, "text", None)
-                    if text:
-                        agent_response = text  # take the latest model reply
-
-            # Fallback: some ADK versions use .message
-            if not agent_response:
-                msg = getattr(event, "message", None)
-                if msg and hasattr(msg, "parts") and msg.parts:
-                    for part in msg.parts:
-                        text = getattr(part, "text", None)
-                        if text:
-                            agent_response = text
+            lt, ltool = _extract_reply_from_adk_event(event)
+            if lt:
+                agent_response = lt
+            if ltool:
+                last_tool_output = ltool
 
     except Exception as e:
         import traceback
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
 
+    if last_tool_output and _is_placeholder_assistant_text(agent_response):
+        agent_response = last_tool_output
+    elif not agent_response.strip() and last_tool_output:
+        agent_response = last_tool_output
+
     # Last resort: pull from the session history
-    if not agent_response:
+    if not agent_response.strip() or _is_placeholder_assistant_text(agent_response):
         try:
             session = await runner.session_service.get_session(
                 app_name=runner.app_name,
@@ -180,22 +461,30 @@ async def run_agent(req: RunRequest):
                 session_id=req.session_id
             )
             if session and session.events:
-                # Walk backwards to find the last assistant message
+                # Walk backwards to find the last assistant message (text or tool result)
                 for ev in reversed(session.events):
                     author = getattr(ev, "author", "")
-                    ev_content = getattr(ev, "content", None)
-                    if author != "user" and ev_content and hasattr(ev_content, "parts"):
-                        for part in ev_content.parts:
-                            text = getattr(part, "text", None)
-                            if text:
-                                agent_response = text
-                                break
-                        if agent_response:
-                            break
+                    if author == "user":
+                        continue
+                    picked_text, picked_tool = _extract_reply_from_adk_event(ev)
+                    if picked_text and not _is_placeholder_assistant_text(picked_text):
+                        agent_response = picked_text
+                        break
+                    if picked_tool:
+                        agent_response = picked_tool
+                        break
+                    if picked_text:
+                        agent_response = picked_text
+                        break
         except Exception as e:
             logger.warning(f"Could not retrieve session history: {e}")
 
-    if not agent_response:
+    if not agent_response.strip() or _is_placeholder_assistant_text(agent_response):
+        fb = await _try_fallback_tool_response(req.message)
+        if fb:
+            agent_response = fb
+
+    if not agent_response.strip() or _is_placeholder_assistant_text(agent_response):
         agent_response = "The agent completed the action but did not return a textual response."
         
     return RunResponse(
@@ -236,6 +525,79 @@ async def get_jobs_data(status: Optional[str] = None):
         return {"jobs": jobs}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/jobs", response_model=CreateJobResponse)
+async def post_create_job(req: CreateJobRequest):
+    """Persist a new job (explicit save from JD Builder or integrations)."""
+    title = req.title.strip()
+    if not title:
+        raise HTTPException(status_code=422, detail="Title is required.")
+    desc = req.description if req.description is not None else ""
+    reqs = [str(r).strip() for r in (req.requirements or []) if str(r).strip()]
+    try:
+        job_id = await create_job_record(title, desc, reqs)
+    except Exception as e:
+        logger.exception("create_job_record failed")
+        raise HTTPException(status_code=500, detail=str(e)) from e
+    return CreateJobResponse(
+        message=f"Successfully created job '{title}'.",
+        job_id=job_id,
+    )
+
+
+@router.post("/jd/polish", response_model=JdPolishResponse)
+async def post_jd_polish(req: JdPolishRequest):
+    """Refine JD text with Gemini (JSON). Does not write to the database."""
+    try:
+        out: JdPolishOutput = await polish_jd(
+            title=req.title.strip(),
+            seniority=req.seniority,
+            remote_policy=req.remote_policy,
+            must_have=[str(x).strip() for x in req.must_have if str(x).strip()],
+            nice_to_have=[str(x).strip() for x in req.nice_to_have if str(x).strip()],
+            company_notes=req.company_notes,
+            draft_description=req.draft_description,
+            draft_requirements=req.draft_requirements,
+        )
+    except ValueError as e:
+        msg = str(e)
+        if "GOOGLE_API_KEY" in msg:
+            raise HTTPException(status_code=503, detail=msg) from e
+        raise HTTPException(status_code=502, detail=msg) from e
+    except Exception as e:
+        logger.exception("jd/polish failed")
+        raise HTTPException(status_code=502, detail=str(e)) from e
+
+    return JdPolishResponse(
+        title=out.title.strip(),
+        description=out.description,
+        requirements=out.requirements,
+    )
+
+
+@router.get("/jobs/{job_id}", response_model=JobDetailResponse)
+async def get_job_detail(job_id: UUID):
+    """Full job posting for UI / integrations."""
+    try:
+        rec = await get_job_record(str(job_id))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e)) from e
+    if not rec:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    return JobDetailResponse(**rec)
+
+
+@router.delete("/jobs/{job_id}", response_model=DeleteJobResponse)
+async def delete_job_endpoint(job_id: UUID):
+    """Remove job; candidates linked with this job_id are set to NULL (FK)."""
+    try:
+        deleted = await delete_job_record(str(job_id))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e)) from e
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    return DeleteJobResponse(message="Job deleted.")
 
 
 @router.patch("/jobs/{job_id}", response_model=PatchJobResponse)
@@ -288,6 +650,58 @@ async def create_candidate(req: CreateCandidateRequest):
         message=f"Successfully added candidate '{name_clean}'.",
         candidate_id=str(cid),
     )
+
+
+@router.delete("/candidates/{candidate_id}", response_model=DeleteCandidateResponse)
+async def delete_candidate_endpoint(candidate_id: UUID):
+    """Remove candidate; communications and interview_logs cascade."""
+    try:
+        deleted = await delete_candidate_record(str(candidate_id))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e)) from e
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Candidate not found.")
+    return DeleteCandidateResponse(message="Candidate deleted.")
+
+
+@router.get("/candidates/{candidate_id}", response_model=CandidateDetailResponse)
+async def get_candidate_json(candidate_id: UUID):
+    """Structured candidate profile for the pipeline UI."""
+    try:
+        rec = await get_candidate_record(str(candidate_id))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e)) from e
+    if not rec:
+        raise HTTPException(status_code=404, detail="Candidate not found.")
+    return CandidateDetailResponse(**rec)
+
+
+@router.patch("/candidates/{candidate_id}", response_model=CandidateDetailResponse)
+async def patch_candidate_endpoint(candidate_id: UUID, body: PatchCandidateRequest):
+    """Update name, email, phone, status, notes, or job link (no templated status emails)."""
+    payload = body.model_dump(exclude_unset=True)
+    if not payload:
+        raise HTTPException(status_code=422, detail="No fields to update.")
+    try:
+        rec = await patch_candidate_record(str(candidate_id), payload)
+    except ValueError as e:
+        msg = str(e)
+        if msg == "EMAIL_CONFLICT":
+            raise HTTPException(
+                status_code=409,
+                detail="A candidate with this email already exists.",
+            ) from e
+        raise HTTPException(status_code=422, detail=msg) from e
+    except asyncpg.exceptions.UniqueViolationError:
+        raise HTTPException(
+            status_code=409,
+            detail="A candidate with this email already exists.",
+        ) from None
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e)) from e
+    if not rec:
+        raise HTTPException(status_code=404, detail="Candidate not found.")
+    return CandidateDetailResponse(**rec)
 
 
 @router.get("/candidate/{candidate_id}")

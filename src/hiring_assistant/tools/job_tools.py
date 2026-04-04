@@ -28,17 +28,11 @@ async def list_jobs_records(status_filter: Optional[str] = None) -> list[dict[st
         for row in rows
     ]
 
-async def create_job(title: str, description: str, requirements: List[str]) -> str:
+async def create_job_record(
+    title: str, description: str, requirements: List[str]
+) -> str:
     """
-    Creates a new job posting in the database.
-    
-    Args:
-        title: The title of the job (e.g., 'Senior Python Engineer').
-        description: A comprehensive description of the role and responsibilities.
-        requirements: A list of requirements and qualifications for the role.
-        
-    Returns:
-        A success message containing the generated job_id.
+    Insert a job row and return ``job_id`` as a string (for API / UI).
     """
     pool = await get_db_pool()
     async with pool.acquire() as conn:
@@ -48,9 +42,61 @@ async def create_job(title: str, description: str, requirements: List[str]) -> s
             VALUES ($1, $2, $3)
             RETURNING job_id
             """,
-            title, description, requirements
+            title,
+            description,
+            requirements,
         )
-        return f"Successfully created job '{title}' with ID: {row['job_id']}"
+        return str(row["job_id"])
+
+
+async def create_job(title: str, description: str, requirements: List[str]) -> str:
+    """
+    Creates a new job posting in the database.
+
+    Args:
+        title: The title of the job (e.g., 'Senior Python Engineer').
+        description: A comprehensive description of the role and responsibilities.
+        requirements: A list of requirements and qualifications for the role.
+
+    Returns:
+        A success message containing the generated job_id.
+    """
+    job_id = await create_job_record(title, description, requirements)
+    return f"Successfully created job '{title}' with ID: {job_id}"
+
+
+async def get_job_record(job_id: str) -> Optional[dict[str, Any]]:
+    """
+    Return job fields as a JSON-serializable dict, or ``None`` if not found.
+    """
+    pool = await get_db_pool()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """
+            SELECT job_id, title, description, requirements, status
+            FROM jobs WHERE job_id = $1
+            """,
+            job_id,
+        )
+    if not row:
+        return None
+    raw_req = row["requirements"] or []
+    requirements = [str(r).strip() for r in raw_req if r and str(r).strip()]
+    return {
+        "job_id": str(row["job_id"]),
+        "title": row["title"] or "",
+        "description": (row["description"] or "") if row["description"] is not None else "",
+        "requirements": requirements,
+        "status": row["status"] or "open",
+    }
+
+
+async def delete_job_record(job_id: str) -> bool:
+    """Delete a job by id. Returns whether a row was removed."""
+    pool = await get_db_pool()
+    async with pool.acquire() as conn:
+        result = await conn.execute("DELETE FROM jobs WHERE job_id = $1", job_id)
+    return result == "DELETE 1"
 
 
 async def get_job(job_id: str) -> str:
@@ -138,29 +184,82 @@ async def update_job(
 
 async def list_jobs(status_filter: Optional[str] = None) -> str:
     """
-    Lists all jobs in the database, optionally filtered by status.
-    
+    Lists jobs for recruiter-friendly chat: **titles only** (no job UUIDs).
+
     Args:
         status_filter: Optional status to filter by (e.g., 'open', 'closed', 'draft').
-        
+
     Returns:
-        A formatted string listing the jobs.
+        A short bullet list. Use ``match_job_for_update`` before ``update_job`` when you need a job_id.
     """
     pool = await get_db_pool()
     async with pool.acquire() as conn:
         if status_filter:
             rows = await conn.fetch(
-                "SELECT job_id, title, status FROM jobs WHERE status = $1 ORDER BY created_at DESC", 
-                status_filter
+                "SELECT job_id, title, status FROM jobs WHERE status = $1 ORDER BY created_at DESC",
+                status_filter,
             )
         else:
-            rows = await conn.fetch("SELECT job_id, title, status FROM jobs ORDER BY created_at DESC")
-            
+            rows = await conn.fetch(
+                "SELECT job_id, title, status FROM jobs ORDER BY created_at DESC"
+            )
+
         if not rows:
             return "No jobs found."
-            
-        result = [f"Found {len(rows)} jobs:"]
+
+        if status_filter:
+            header = f"Found {len(rows)} job(s) with status '{status_filter}':"
+        else:
+            header = f"Found {len(rows)} job(s):"
+        lines = [header]
         for row in rows:
-            result.append(f"- ID: {row['job_id']} | {row['title']} ({row['status']})")
-            
-        return "\n".join(result)
+            title = (row["title"] or "").strip() or "(untitled role)"
+            if status_filter:
+                lines.append(f"- {title}")
+            else:
+                st = row["status"] or "unknown"
+                lines.append(f"- {title} ({st})")
+
+        return "\n".join(lines)
+
+
+async def match_job_for_update(partial_title: str) -> str:
+    """
+    Resolve ``job_id`` when the user referred to a role by name (for ``update_job`` / ``get_job``).
+
+    Case-insensitive substring match on title. If multiple rows match, returns all matches with
+    job_ids so you can disambiguate; **do not paste raw job_ids into user-facing chat**—ask
+    which title they mean, then use the matching job_id in tools only.
+    """
+    q = (partial_title or "").strip()
+    if not q:
+        return "Error: Provide a non-empty title or keyword to search."
+
+    pool = await get_db_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT job_id, title, status
+            FROM jobs
+            WHERE title ILIKE $1
+            ORDER BY created_at DESC
+            """,
+            f"%{q}%",
+        )
+
+    if not rows:
+        return f"No job found with title containing '{q}'. Try list_jobs or a different keyword."
+
+    if len(rows) == 1:
+        r = rows[0]
+        tid = str(r["job_id"])
+        return (
+            f"Single match — use job_id `{tid}` for '{r['title']}' (status: {r['status']})."
+        )
+
+    out = [
+        f"Multiple jobs match '{q}'. Pick one job_id for update_job (do not list UUIDs to the user—ask which role):"
+    ]
+    for r in rows:
+        out.append(f"- {r['title']} | status={r['status']} | job_id={r['job_id']}")
+    return "\n".join(out)

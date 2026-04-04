@@ -2,7 +2,12 @@
  - Email is not sent
 
 ## feature
+ - **Delete a candidate** — UI + API to remove a candidate from the pipeline (with confirmation); cascade or block per FK rules on `communications` / `interview_logs`.
+ - **Create JD via form** — Dedicated flow (not only chat): pick from **frequently hired roles** (preset titles/templates) and **multi-select technical keywords** (e.g. Java, Python, Spring Boot, SQL, FastAPI, PostgreSQL); submit to generate/preview JD then save (wire to existing JD agent or `create_job`).
+
  - Job postings: **open / closed / draft / paused** — shown on Job Listings; use **Mark closed** / **Mark open**; Add Candidate form lists **open** jobs only (API `PATCH /jobs/{job_id}` + `GET /jobs/data`).
+
+
  - Check the interviewer availability in db before scheduling interview, and ask for other timeslot
  - Changing status sends email to candidate
 
@@ -23,3 +28,6 @@
 I have already scheduled an interview for Rachana for the Sales Director role. The interview is with Sanket (roc.sanket12@gmail.com) on April 5th, 2024, at 11:00 AM IST.
 
 A calendar invite was sent to both Rachana (konikirachana@gmail.com) and Sanket.
+
+
+
