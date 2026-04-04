@@ -2,7 +2,7 @@
 Schedule Agent definitions using Google Calendar MCP Server.
 """
 from google.adk.agents import Agent
-from google.adk.tools.mcp_tool.mcp_toolset import MCPToolset, SseConnectionParams
+from google.adk.tools.mcp_tool.mcp_toolset import MCPToolset, StdioConnectionParams, StdioServerParameters
 
 from hiring_assistant.prompts.schedule_prompt import SCHEDULE_AGENT_SYSTEM_PROMPT
 from hiring_assistant.tools.interview_tools import (
@@ -14,13 +14,13 @@ from hiring_assistant.tools.candidate_tools import get_candidate, get_pipeline, 
 from hiring_assistant.config import settings
 
 # Initialize MCP Toolset for Calendar
-# Since settings.calendar_mcp_url points to 'https://gcal.mcp.claude.com/mcp'
-# This establishes an SSE connection.
 calendar_mcp = MCPToolset(
-    connection_params=SseConnectionParams(
-        url=settings.calendar_mcp_url,
-        timeout=15,
-        sse_read_timeout=60
+    connection_params=StdioConnectionParams(
+        server_params=StdioServerParameters(
+            command="python",
+            args=["src/hiring_assistant/mcp_servers/google_workspace_server.py"]
+        ),
+        timeout=15
     )
 )
 

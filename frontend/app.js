@@ -25,6 +25,8 @@ document.addEventListener("DOMContentLoaded", () => {
     setupSuggestions();
     setupRefreshButtons();
     setupThemeToggle();
+    
+    // Global click-to-copy disabled in favor of inline onclick attributes
 });
 
 // =============================================================================
@@ -195,10 +197,50 @@ function appendMessage(role, content) {
     div.className = `message ${role}`;
     const avatarText = role === "assistant" ? "AI" : "You";
     
+    let processedContent = content;
+    
+    // Intercept and format known structured data from the assistant
+    if (role === "assistant" && processedContent) {
+        if (processedContent.includes("] (Role:") && processedContent.includes("| ID:")) {
+            const lines = processedContent.split("\n");
+            let newLines = [];
+            let pipelineLines = [];
+            
+            for (let i = 0; i < lines.length; i++) {
+                // Match anything looking like "Name [Status] (Role: Title) | ID: uuid"
+                // It can start with '-', '*', or nothing.
+                const match = lines[i].match(/^(?:[-*0-9.]*\s*)?(.+?)\s+\[(.+?)\]\s+\(Role:\s*(.+?)\)\s*\|\s*ID:\s*(.+)/);
+                
+                if (match) {
+                    pipelineLines.push(lines[i]);
+                } else {
+                    // Ignore empty lines if we are inside a pipeline block
+                    if (pipelineLines.length > 0 && lines[i].trim() === "") {
+                        continue;
+                    }
+                    if (pipelineLines.length > 0) {
+                        newLines.push(renderPipelineTable(pipelineLines));
+                        pipelineLines = [];
+                    }
+                    // Avoid pushing headers like "Pipeline (8 candidates)" if we just render table anyway
+                    // but we might want to keep the context text, so we only remove it if it strictly looks like "Pipeline (N candidates)"
+                    if (lines[i].includes("Pipeline (") && lines[i].includes("candidates)")) {
+                        continue;
+                    }
+                    newLines.push(lines[i]);
+                }
+            }
+            if (pipelineLines.length > 0) {
+                newLines.push(renderPipelineTable(pipelineLines));
+            }
+            processedContent = newLines.join("\n");
+        }
+    }
+    
     // Parse markdown for assistant, escape html for user
     const formattedContent = role === "assistant" 
-        ? marked.parse(content) 
-        : escapeHtml(content);
+        ? marked.parse(processedContent) 
+        : escapeHtml(processedContent);
 
     div.innerHTML = `
         <div class="message-avatar">${avatarText}</div>
@@ -206,6 +248,44 @@ function appendMessage(role, content) {
     `;
     chatMessages.appendChild(div);
     chatMessages.scrollTop = chatMessages.scrollHeight;
+}
+
+function renderPipelineTable(lines) {
+    let html = `\n<table class="pipeline-table" style="margin-top: 1rem; margin-bottom: 1rem;">
+        <thead>
+            <tr>
+                <th>Candidate</th>
+                <th>Status</th>
+                <th>Role</th>
+                <th>ID</th>
+            </tr>
+        </thead>
+        <tbody>`;
+    
+    lines.forEach(line => {
+        const match = line.match(/^(?:[-*0-9.]*\s*)?(.+?)\s+\[(.+?)\]\s+\(Role:\s*(.+?)\)\s*\|\s*ID:\s*(.+)/);
+        if (!match) return;
+        let [, name, status, role, id] = match;
+        
+        name = name.replace(/^\*+|\*+$/g, '').trim();
+        status = status.replace(/^\*+|\*+$/g, '').trim();
+        role = role.replace(/^\*+|\*+$/g, '').trim();
+        const statusClass = status.toLowerCase().replace(/\s+/g, "");
+        html += `
+            <tr>
+                <td><strong>${escapeHtml(name)}</strong></td>
+                <td><span class="status-pill ${statusClass}">${status}</span></td>
+                <td>${escapeHtml(role)}</td>
+                <td class="candidate-id-cell" title="${id.trim()}" onclick="
+                    navigator.clipboard.writeText('${id.trim()}');
+                    this.textContent='Copied!';
+                    setTimeout(()=>this.textContent='${id.trim().substring(0,8)}…',1500);
+                ">${id.trim().substring(0, 8)}…</td>
+            </tr>`;
+    });
+    
+    html += `</tbody></table>\n`;
+    return html;
 }
 
 function showTyping() {
@@ -349,7 +429,11 @@ async function loadPipeline() {
                     <td><strong>${escapeHtml(name)}</strong></td>
                     <td><span class="status-pill ${statusClass}">${status}</span></td>
                     <td>${escapeHtml(role)}</td>
-                    <td class="candidate-id-cell">${id.trim().slice(0, 8)}…</td>
+                    <td class="candidate-id-cell" title="${id.trim()}" onclick="
+                        navigator.clipboard.writeText('${id.trim()}');
+                        this.textContent='Copied!';
+                        setTimeout(()=>this.textContent='${id.trim().slice(0,8)}…',1500);
+                    ">${id.trim().slice(0, 8)}…</td>
                 </tr>
             `;
         });
