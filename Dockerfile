@@ -29,8 +29,9 @@ WORKDIR /app
 COPY --from=builder /app/.venv /app/.venv
 COPY --from=builder /app/src /app/src
 
-# Install Node.js so that ADK can run MCP servers via npx (Stdio)
-RUN apt-get update && apt-get install -y nodejs npm && rm -rf /var/lib/apt/lists/*
+# Copy Google Workspace credentials (needed for MCP tools)
+COPY credentials.json token.json ./
+
 
 # Put the venv's Python on PATH
 ENV PATH="/app/.venv/bin:$PATH"
