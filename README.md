@@ -79,6 +79,13 @@ psql -f src/hiring_assistant/db/migrations/001_initial_schema.sql
 uvicorn hiring_assistant.main:app --reload --host 0.0.0.0 --port 8080
 ```
 
+### Run with Docker
+
+```bash
+docker compose up -d
+docker run --rm -p 8000:8080 -e DATABASE_URL="postgresql://postgres:postgres@host.docker.internal:5432/hiring_assistant" -e GOOGLE_API_KEY="$(grep GOOGLE_API_KEY .env | cut -d= -f2)" hiring-assistant:latest
+```
+
 ### API Endpoints
 
 | Method | Endpoint | Description |
