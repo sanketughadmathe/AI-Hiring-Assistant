@@ -2,14 +2,28 @@
 FastAPI Routes for the Hiring Assistant.
 """
 
-from fastapi import APIRouter, HTTPException, Depends
-from pydantic import BaseModel
+import asyncpg
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field, field_validator
 from typing import Optional, Dict, Any, List
 
 from google.genai import types
 
-from hiring_assistant.tools.job_tools import list_jobs, get_job
-from hiring_assistant.tools.candidate_tools import get_pipeline, get_candidate
+from hiring_assistant.config import settings
+from hiring_assistant.tools.job_tools import list_jobs, list_jobs_records, get_job, update_job
+from hiring_assistant.tools.candidate_tools import (
+    get_pipeline,
+    get_candidate,
+    insert_candidate_record,
+)
+from hiring_assistant.validation.candidate_fields import (
+    normalize_phone_for_storage,
+    normalize_phone_optional,
+    validate_candidate_email,
+    validate_phone_normalized,
+)
 
 import logging
 
@@ -29,6 +43,42 @@ class RunResponse(BaseModel):
     response: str
     session_id: str
 
+
+class CreateCandidateRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=255)
+    email: str = Field(..., max_length=255)
+    job_id: str = Field(..., min_length=1)
+    phone: Optional[str] = Field(default=None, max_length=40)
+
+
+class CreateCandidateResponse(BaseModel):
+    message: str
+    candidate_id: str
+
+
+ALLOWED_JOB_STATUSES = frozenset({"open", "closed", "draft", "paused"})
+
+
+class PatchJobRequest(BaseModel):
+    """Update job fields; currently supports status (open / closed / draft / paused)."""
+
+    status: str = Field(..., min_length=1, max_length=50)
+
+    @field_validator("status")
+    @classmethod
+    def validate_status(cls, v: str) -> str:
+        s = v.strip().lower()
+        if s not in ALLOWED_JOB_STATUSES:
+            raise ValueError(
+                f"status must be one of: {', '.join(sorted(ALLOWED_JOB_STATUSES))}"
+            )
+        return s
+
+
+class PatchJobResponse(BaseModel):
+    message: str
+
+
 # -----------------
 # Endpoints
 # -----------------
@@ -43,7 +93,10 @@ async def root():
         "endpoints": [
             {"method": "GET",  "path": "/health",            "description": "Health check"},
             {"method": "POST", "path": "/run",               "description": "Chat with the AI hiring assistant"},
-            {"method": "GET",  "path": "/jobs",              "description": "List all jobs"},
+            {"method": "GET",  "path": "/jobs",              "description": "List all jobs (text)"},
+            {"method": "GET",  "path": "/jobs/data",        "description": "List jobs as JSON for forms"},
+            {"method": "PATCH", "path": "/jobs/{job_id}",   "description": "Update job (e.g. status open/closed)"},
+            {"method": "POST", "path": "/candidates",       "description": "Create candidate (validated)"},
             {"method": "GET",  "path": "/pipeline",          "description": "View the hiring pipeline"},
             {"method": "GET",  "path": "/candidate/{id}",    "description": "Get candidate details"},
         ]
@@ -173,6 +226,68 @@ async def get_all_jobs(status: Optional[str] = None):
         return {"jobs": result}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/jobs/data")
+async def get_jobs_data(status: Optional[str] = None):
+    """Structured job list for dropdowns and forms."""
+    try:
+        jobs = await list_jobs_records(status)
+        return {"jobs": jobs}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.patch("/jobs/{job_id}", response_model=PatchJobResponse)
+async def patch_job(job_id: UUID, body: PatchJobRequest):
+    """Set job status (open, closed, draft, paused)."""
+    try:
+        result = await update_job(str(job_id), status=body.status)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e)) from e
+    if result.startswith("Error:"):
+        raise HTTPException(status_code=404, detail=result)
+    return PatchJobResponse(message=result)
+
+
+@router.post("/candidates", response_model=CreateCandidateResponse)
+async def create_candidate(req: CreateCandidateRequest):
+    """Create a candidate with email domain and phone validation."""
+    name_clean = req.name.strip()
+    if not name_clean:
+        raise HTTPException(status_code=422, detail="Name is required.")
+
+    try:
+        email_norm = validate_candidate_email(
+            req.email, settings.candidate_email_allowed_domains_set
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+
+    raw_phone = normalize_phone_optional(req.phone)
+    try:
+        validate_phone_normalized(raw_phone)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+    phone_store = normalize_phone_for_storage(raw_phone)
+
+    try:
+        cid = await insert_candidate_record(
+            name_clean, email_norm, phone_store, req.job_id
+        )
+    except ValueError:
+        raise HTTPException(
+            status_code=400, detail="Invalid job_id: no matching job."
+        ) from None
+    except asyncpg.exceptions.UniqueViolationError:
+        raise HTTPException(
+            status_code=409, detail="A candidate with this email already exists."
+        ) from None
+
+    return CreateCandidateResponse(
+        message=f"Successfully added candidate '{name_clean}'.",
+        candidate_id=str(cid),
+    )
 
 
 @router.get("/candidate/{candidate_id}")

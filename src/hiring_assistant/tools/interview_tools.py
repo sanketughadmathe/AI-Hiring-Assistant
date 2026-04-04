@@ -4,10 +4,103 @@ These manage interview records in the AlloyDB database natively, while the agent
 MCP tools simultaneously to actually schedule the events on Google Calendar.
 """
 
-from typing import List, Optional
-from datetime import datetime
+from typing import Optional
+from datetime import datetime, timedelta, timezone
 
 from hiring_assistant.db.connection import get_db_pool
+
+
+def _parse_iso_datetime(value: str) -> datetime:
+    try:
+        from dateutil.parser import parse as parse_date
+
+        dt_obj = parse_date(value)
+        if dt_obj.tzinfo is None:
+            dt_obj = dt_obj.replace(tzinfo=timezone.utc)
+        return dt_obj
+    except Exception:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def _intervals_overlap(
+    a_start: datetime, a_end: datetime, b_start: datetime, b_end: datetime
+) -> bool:
+    return not (a_end <= b_start or a_start >= b_end)
+
+
+async def check_interviewer_slot_availability(
+    interviewer: str,
+    proposed_start_iso: str,
+    duration_minutes: int = 60,
+    exclude_interview_log_id: Optional[str] = None,
+) -> str:
+    """
+    Check the hiring database for existing scheduled interviews with the same interviewer
+    that overlap the proposed time window. Call this BEFORE creating a Google Calendar event.
+
+    Args:
+        interviewer: Interviewer name or email (must match how past logs were stored; comparison is case-insensitive).
+        proposed_start_iso: Proposed interview start in ISO 8601 format.
+        duration_minutes: Length of the proposed slot and assumed length of existing bookings (default 60).
+        exclude_interview_log_id: When rescheduling, pass the log_id to ignore that row.
+
+    Returns:
+        Whether the slot is clear in the DB, or a list of conflicts so you can ask for another time.
+    """
+    if duration_minutes < 15 or duration_minutes > 480:
+        return "Error: duration_minutes should be between 15 and 480."
+
+    try:
+        proposed_start = _parse_iso_datetime(proposed_start_iso)
+    except Exception:
+        return f"Error: Could not parse proposed_start_iso: {proposed_start_iso}"
+
+    proposed_end = proposed_start + timedelta(minutes=duration_minutes)
+
+    pool = await get_db_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT log_id, scheduled_at, status, candidate_id
+            FROM interview_logs
+            WHERE status IN ('scheduled', 'rescheduled')
+              AND scheduled_at IS NOT NULL
+              AND lower(trim(COALESCE(interviewer, ''))) = lower(trim(COALESCE($1::text, '')))
+            ORDER BY scheduled_at
+            """,
+            interviewer.strip(),
+        )
+
+    conflicts = []
+    for row in rows:
+        if exclude_interview_log_id and str(row["log_id"]) == exclude_interview_log_id:
+            continue
+        existing_start = row["scheduled_at"]
+        if existing_start.tzinfo is None:
+            existing_start = existing_start.replace(tzinfo=timezone.utc)
+        existing_end = existing_start + timedelta(minutes=duration_minutes)
+        if _intervals_overlap(proposed_start, proposed_end, existing_start, existing_end):
+            conflicts.append(
+                f"- Log {row['log_id']}: {existing_start.isoformat()} ({row['status']})"
+            )
+
+    if conflicts:
+        return (
+            "DATABASE CONFLICT: This interviewer already has a scheduled interview that overlaps "
+            f"the proposed slot ({proposed_start.isoformat()} – {proposed_end.isoformat()}, "
+            f"{duration_minutes} min).\n"
+            "Overlapping bookings:\n"
+            + "\n".join(conflicts)
+            + "\n\nDo NOT create the calendar event yet. Tell the user briefly what conflicts, "
+            "and ask them for ONE alternative date/time. When they reply, call this tool again "
+            "with the new proposed time before scheduling."
+        )
+
+    return (
+        f"DATABASE OK: No overlapping scheduled interviews for interviewer '{interviewer.strip()}' "
+        f"in the proposed window ({proposed_start.isoformat()} – {proposed_end.isoformat()}). "
+        "You may proceed to create the Google Calendar event, then call create_interview_log."
+    )
 
 async def create_interview_log(candidate_id: str, calendar_event_id: str, scheduled_at: str, interviewer: str) -> str:
     """
@@ -22,16 +115,10 @@ async def create_interview_log(candidate_id: str, calendar_event_id: str, schedu
     Returns:
         Confirmation message with the new log ID.
     """
-    # LLM usually passes string (ISO 8601), so we parse it to a real datetime object for asyncpg
     try:
-        from dateutil.parser import parse as parse_date
-        dt_obj = parse_date(scheduled_at)
+        dt_obj = _parse_iso_datetime(scheduled_at)
     except Exception:
-        # Fallback to string handling if dateutil is not available
-        try:
-            dt_obj = datetime.fromisoformat(scheduled_at.replace('Z', '+00:00'))
-        except ValueError:
-            return f"Error: Invalid datetime format for scheduled_at: {scheduled_at}"
+        return f"Error: Invalid datetime format for scheduled_at: {scheduled_at}"
 
     pool = await get_db_pool()
     async with pool.acquire() as conn:

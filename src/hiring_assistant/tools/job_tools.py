@@ -3,10 +3,30 @@ Job-related tools for the Hiring Assistant agents.
 These functions interact directly with the AlloyDB/PostgreSQL database to manage Job records.
 """
 
-from typing import List, Optional
-from datetime import datetime
+from typing import Any, List, Optional
 
 from hiring_assistant.db.connection import get_db_pool
+
+
+async def list_jobs_records(status_filter: Optional[str] = None) -> list[dict[str, Any]]:
+    """
+    Returns jobs as plain dicts for API/JSON consumers (job_id, title, status).
+    """
+    pool = await get_db_pool()
+    async with pool.acquire() as conn:
+        if status_filter:
+            rows = await conn.fetch(
+                "SELECT job_id, title, status FROM jobs WHERE status = $1 ORDER BY created_at DESC",
+                status_filter,
+            )
+        else:
+            rows = await conn.fetch(
+                "SELECT job_id, title, status FROM jobs ORDER BY created_at DESC"
+            )
+    return [
+        {"job_id": str(row["job_id"]), "title": row["title"], "status": row["status"]}
+        for row in rows
+    ]
 
 async def create_job(title: str, description: str, requirements: List[str]) -> str:
     """

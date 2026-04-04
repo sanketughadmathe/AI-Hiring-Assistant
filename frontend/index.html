@@ -8,7 +8,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="style.css?v=4">
+    <link rel="stylesheet" href="style.css?v=5">
 </head>
 <body>
     <!-- Sidebar Navigation -->
@@ -48,6 +48,14 @@
                 </svg>
                 <span>Pipeline</span>
             </button>
+            <button class="nav-item" data-view="add-candidate" id="nav-add-candidate">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
+                    <circle cx="8.5" cy="7" r="4"/>
+                    <line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/>
+                </svg>
+                <span>Add candidate</span>
+            </button>
         </nav>
 
         <div class="sidebar-footer">
@@ -67,7 +75,8 @@
         </div>
     </aside>
 
-    <!-- Main Content -->
+    <!-- Main area + quick panel -->
+    <div class="workspace">
     <main class="main-content">
         <!-- Chat View -->
         <section class="view active" id="view-chat">
@@ -99,7 +108,7 @@
                             <button class="suggestion" data-prompt="Create a Job Description for a Senior Python Engineer focusing on FastAPI and PostgreSQL">📝 Create a Job Description</button>
                             <button class="suggestion" data-prompt="Show me all open jobs">📋 List Open Jobs</button>
                             <button class="suggestion" data-prompt="Show me the current hiring pipeline">👥 View Hiring Pipeline</button>
-                            <button class="suggestion" data-prompt="Add a candidate named Alex Johnson, email alex@example.com, phone 555-1234, applying for Senior Python Engineer">➕ Add a Candidate</button>
+                            <button type="button" class="suggestion" data-open-view="add-candidate">➕ Add a Candidate</button>
                         </div>
                     </div>
                 </div>
@@ -123,7 +132,7 @@
             <header class="view-header">
                 <div>
                     <h1>Job Listings</h1>
-                    <p class="subtitle">All job postings from the database.</p>
+                    <p class="subtitle">Each job has a status: <strong>Open</strong> (accepting applicants) or <strong>Closed</strong> (not hiring). Draft and paused are also supported.</p>
                 </div>
                 <button class="btn btn-primary" id="btn-refresh-jobs">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -155,9 +164,55 @@
                 <div class="loading-state">Loading pipeline...</div>
             </div>
         </section>
+
+        <!-- Add candidate form -->
+        <section class="view" id="view-add-candidate">
+            <header class="view-header">
+                <div>
+                    <h1>Add candidate</h1>
+                    <p class="subtitle">Enter details below. Email must be <strong>@gmail.com</strong> or <strong>@icloud.com</strong> (or domains configured on the server). Phone is optional.</p>
+                </div>
+            </header>
+            <div class="form-page">
+                <form class="candidate-form card-form" id="form-add-candidate">
+                    <div class="form-group">
+                        <label for="cand-name">Full name <span class="req">*</span></label>
+                        <input type="text" id="cand-name" name="name" required maxlength="255" autocomplete="name" placeholder="Jane Doe" />
+                    </div>
+                    <div class="form-group">
+                        <label for="cand-email">Email <span class="req">*</span></label>
+                        <input type="email" id="cand-email" name="email" required placeholder="name@gmail.com" />
+                        <p class="form-hint">Allowed domains: gmail.com, icloud.com (unless your admin added others).</p>
+                    </div>
+                    <div class="form-group">
+                        <label for="cand-phone">Phone <span class="optional">(optional)</span></label>
+                        <input type="tel" id="cand-phone" name="phone" inputmode="tel" placeholder="+1 555 123 4567" />
+                        <p class="form-hint">10–15 digits; optional leading +.</p>
+                    </div>
+                    <div class="form-group">
+                        <label for="cand-job">Job <span class="req">*</span></label>
+                        <select id="cand-job" name="job_id" required>
+                            <option value="">Loading jobs…</option>
+                        </select>
+                        <p class="form-hint">Create roles under <strong>Jobs</strong> first if the list is empty.</p>
+                    </div>
+                    <div class="form-actions">
+                        <button type="submit" class="btn btn-primary" id="btn-submit-candidate">Save candidate</button>
+                    </div>
+                    <p class="form-feedback" id="candidate-form-feedback" role="status" aria-live="polite"></p>
+                </form>
+            </div>
+        </section>
     </main>
 
+    <aside class="quick-panel" id="quick-panel" aria-label="Quick actions">
+        <h3 class="quick-panel-title">Quick actions</h3>
+        <p class="quick-panel-sub">Start a task in chat or use tools</p>
+        <div class="quick-actions-root" id="quick-actions-root"></div>
+    </aside>
+    </div>
+
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-    <script src="app.js?v=4"></script>
+    <script src="app.js?v=8"></script>
 </body>
 </html>
