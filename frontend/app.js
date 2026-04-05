@@ -588,6 +588,18 @@ function setupCandidateForm() {
             return;
         }
         const body = { name, email, job_id, phone: phone || null };
+        const resumeInput = document.getElementById("cand-resume-pdf");
+        const resumeFile = resumeInput && resumeInput.files && resumeInput.files[0];
+        if (
+            resumeFile &&
+            !/\.pdf$/i.test(resumeFile.name) &&
+            resumeFile.type &&
+            !String(resumeFile.type).includes("pdf")
+        ) {
+            feedback.textContent = "Resume must be a PDF file.";
+            feedback.classList.add("error");
+            return;
+        }
         try {
             const res = await fetch(`${API_BASE}/candidates`, {
                 method: "POST",
@@ -600,10 +612,28 @@ function setupCandidateForm() {
                 feedback.classList.add("error");
                 return;
             }
-            feedback.textContent = `${data.message} Open Pipeline to see them. ID: ${data.candidate_id}`;
+            let msg = `${data.message} Open Pipeline to see them. ID: ${data.candidate_id}`;
+            if (resumeFile && data.candidate_id) {
+                feedback.textContent = `${msg} Uploading resume…`;
+                feedback.classList.add("success");
+                const up = await postResumePdfForCandidate(data.candidate_id, resumeFile);
+                if (!up.ok) {
+                    feedback.textContent = `${msg} Resume upload failed: ${formatApiDetail(up.data.detail) || "error"}`;
+                    feedback.classList.add("error");
+                    form.reset();
+                    loadAddCandidateForm();
+                    return;
+                }
+                const n =
+                    typeof up.data.extracted_chars === "number" ? up.data.extracted_chars : 0;
+                msg += ` Resume saved (${n.toLocaleString()} characters extracted); vector reindex queued.`;
+            }
+            feedback.textContent = msg;
+            feedback.classList.remove("error");
             feedback.classList.add("success");
             form.reset();
             loadAddCandidateForm();
+            loadPipeline();
         } catch (err) {
             feedback.textContent = err.message;
             feedback.classList.add("error");
@@ -748,7 +778,7 @@ function addJdCustomSkill() {
         (b) => (b.getAttribute("data-skill") || "").toLowerCase() === raw.toLowerCase()
     );
     if (exists) {
-        input.value = "";
+        jdFeedback("That skill is already in the list.", "error");
         return;
     }
     const btn = document.createElement("button");
@@ -761,7 +791,12 @@ function addJdCustomSkill() {
     btn.title = "Click: off → must-have → nice-to-have → off";
     btn.addEventListener("click", () => cycleJdChipState(btn));
     bank.appendChild(btn);
+    const filterEl = document.getElementById("jd-skill-filter");
+    if (filterEl) filterEl.value = "";
+    filterJdSkillChips();
     input.value = "";
+    jdFeedback("");
+    btn.scrollIntoView({ block: "nearest", behavior: "smooth" });
 }
 
 function applyJdTemplateToPreview() {
@@ -836,6 +871,28 @@ async function jdPolishWithAi() {
     }
 }
 
+function resetJdBuilderForm() {
+    const titleEl = document.getElementById("jd-title");
+    if (titleEl) titleEl.value = "";
+    const notesEl = document.getElementById("jd-company-notes");
+    if (notesEl) notesEl.value = "";
+    const descEl = document.getElementById("jd-preview-description");
+    if (descEl) descEl.value = "";
+    const reqEl = document.getElementById("jd-preview-requirements");
+    if (reqEl) reqEl.value = "";
+    const filterEl = document.getElementById("jd-skill-filter");
+    if (filterEl) filterEl.value = "";
+    const sen = document.getElementById("jd-seniority");
+    if (sen) sen.value = "senior";
+    const rem = document.getElementById("jd-remote");
+    if (rem) rem.value = "remote_friendly";
+    document.querySelectorAll("#jd-skill-bank .jd-chip").forEach((btn) => {
+        btn.setAttribute("data-state", "off");
+        btn.setAttribute("aria-pressed", "false");
+    });
+    filterJdSkillChips();
+}
+
 async function jdSaveJob() {
     jdFeedback("");
     const title = document.getElementById("jd-title")?.value.trim() || "";
@@ -870,6 +927,7 @@ async function jdSaveJob() {
             `${data.message} Job ID: ${data.job_id}. Open the Jobs tab to manage status.`,
             "success"
         );
+        resetJdBuilderForm();
     } catch (err) {
         jdFeedback(err.message || "Network error", "error");
     } finally {
@@ -1001,6 +1059,7 @@ function setupCandidateDetailDialog() {
     });
     document.getElementById("candidate-detail-btn-close")?.addEventListener("click", () => dlg.close());
     document.getElementById("candidate-detail-btn-save")?.addEventListener("click", saveCandidateDetailFromDialog);
+    document.getElementById("candidate-detail-btn-upload-pdf")?.addEventListener("click", uploadCandidateResumePdf);
 }
 
 function setCandidateDetailFeedback(text, kind) {
@@ -1026,6 +1085,19 @@ function applyCandidateDetailToForm(c) {
     document.getElementById("candidate-detail-phone").value = c.phone || "";
     document.getElementById("candidate-detail-status").value = c.status || "Applied";
     document.getElementById("candidate-detail-notes").value = c.notes || "";
+    const rs = document.getElementById("candidate-detail-resume-status");
+    if (rs) {
+        rs.textContent = "";
+        rs.classList.remove("error");
+        const rt = (c.resume_text || "").trim();
+        if (rt.length > 0) {
+            rs.textContent = `Resume on file (~${rt.length.toLocaleString()} characters). Upload a new PDF to replace.`;
+        } else {
+            rs.textContent = "No resume text yet — upload a PDF or add notes.";
+        }
+    }
+    const pdfInput = document.getElementById("candidate-detail-resume-pdf");
+    if (pdfInput) pdfInput.value = "";
     document.getElementById("candidate-detail-interview-flag").textContent = c.interview_scheduled
         ? "Yes"
         : "No";
@@ -1055,6 +1127,73 @@ async function openCandidateDetail(candidateId) {
         await populateCandidateJobSelect(data.job_id || "");
     } catch (err) {
         setCandidateDetailFeedback(err.message || "Could not load candidate", "error");
+    }
+}
+
+function setResumeUploadStatus(text, isError) {
+    const el = document.getElementById("candidate-detail-resume-status");
+    if (!el) return;
+    el.textContent = text || "";
+    el.classList.toggle("error", !!isError);
+}
+
+/**
+ * POST a PDF to /candidates/{id}/resume/pdf. Returns { ok, data, res }.
+ */
+async function postResumePdfForCandidate(candidateId, file) {
+    const fd = new FormData();
+    fd.append("file", file, file.name);
+    const res = await fetch(`${API_BASE}/candidates/${candidateId}/resume/pdf`, {
+        method: "POST",
+        body: fd,
+    });
+    const data = await res.json().catch(() => ({}));
+    return { ok: res.ok, data, res };
+}
+
+async function uploadCandidateResumePdf() {
+    const id = candidateDetailCurrentId;
+    if (!id) return;
+    const input = document.getElementById("candidate-detail-resume-pdf");
+    const btn = document.getElementById("candidate-detail-btn-upload-pdf");
+    const file = input && input.files && input.files[0];
+    if (!file) {
+        setResumeUploadStatus("Choose a PDF file first.", true);
+        return;
+    }
+    if (!/\.pdf$/i.test(file.name) && file.type && !String(file.type).includes("pdf")) {
+        setResumeUploadStatus("Please select a .pdf file.", true);
+        return;
+    }
+    if (btn) {
+        btn.disabled = true;
+        btn.textContent = "Uploading…";
+    }
+    setResumeUploadStatus("Uploading and extracting text…", false);
+    try {
+        const { ok, data } = await postResumePdfForCandidate(id, file);
+        if (!ok) {
+            setResumeUploadStatus(formatApiDetail(data.detail) || "Upload failed", true);
+            return;
+        }
+        const n = typeof data.extracted_chars === "number" ? data.extracted_chars : 0;
+        if (data.candidate) {
+            applyCandidateDetailToForm(data.candidate);
+            await populateCandidateJobSelect(data.candidate.job_id || "");
+        }
+        setResumeUploadStatus(
+            `Saved resume text (${n.toLocaleString()} characters). Vector reindex running in background.`,
+            false
+        );
+        loadPipeline();
+        if (input) input.value = "";
+    } catch (err) {
+        setResumeUploadStatus(err.message || "Upload failed", true);
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.textContent = "Upload PDF";
+        }
     }
 }
 

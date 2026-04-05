@@ -7,7 +7,7 @@ import asyncpg
 from collections.abc import Mapping
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, BackgroundTasks, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field, field_validator
 from typing import Optional, Dict, Any, List, Tuple
 
@@ -23,6 +23,9 @@ from hiring_assistant.tools.job_tools import (
     update_job,
 )
 from hiring_assistant.services.jd_polish import JdPolishOutput, polish_jd
+from hiring_assistant.services.resume_embeddings import reindex_candidate_resume
+from hiring_assistant.services.candidate_screening import rank_screenings_for_job
+from hiring_assistant.services.pdf_resume import extract_text_from_pdf_bytes
 from hiring_assistant.tools.candidate_tools import (
     ALLOWED_CANDIDATE_STATUSES,
     delete_candidate_record,
@@ -238,8 +241,17 @@ class CandidateDetailResponse(BaseModel):
     interview_scheduled: bool
     interview_datetime: Optional[str] = None
     notes: str = ""
+    resume_text: str = ""
     created_at: Optional[str] = None
     updated_at: Optional[str] = None
+
+
+class UploadResumePdfResponse(BaseModel):
+    """PDF parsed locally; text stored on candidate and reindex queued."""
+
+    message: str
+    extracted_chars: int
+    candidate: CandidateDetailResponse
 
 
 class PatchCandidateRequest(BaseModel):
@@ -248,6 +260,7 @@ class PatchCandidateRequest(BaseModel):
     phone: Optional[str] = Field(default=None, max_length=40)
     status: Optional[str] = Field(default=None, max_length=50)
     notes: Optional[str] = Field(default=None)
+    resume_text: Optional[str] = Field(default=None)
     job_id: Optional[str] = Field(default=None, max_length=36)
 
     @field_validator("job_id", mode="before")
@@ -381,8 +394,11 @@ async def api_overview():
             {"method": "POST", "path": "/jd/polish",        "description": "AI-polish JD from spec + optional draft"},
             {"method": "POST", "path": "/candidates",       "description": "Create candidate (validated)"},
             {"method": "GET", "path": "/candidates/{candidate_id}", "description": "Get candidate (JSON for UI)"},
-            {"method": "PATCH", "path": "/candidates/{candidate_id}", "description": "Update candidate fields"},
+            {"method": "PATCH", "path": "/candidates/{candidate_id}", "description": "Update candidate fields (resume_text triggers embedding reindex)"},
+            {"method": "POST", "path": "/candidates/{candidate_id}/resume/reindex", "description": "Re-chunk and embed resume for vector search"},
+            {"method": "POST", "path": "/candidates/{candidate_id}/resume/pdf", "description": "Upload local PDF; extract text to resume_text + reindex"},
             {"method": "DELETE", "path": "/candidates/{candidate_id}", "description": "Delete candidate (cascades comms/logs)"},
+            {"method": "GET", "path": "/jobs/{job_id}/screening/rank", "description": "Screening shortlist JSON for a job"},
             {"method": "GET",  "path": "/pipeline",          "description": "View the hiring pipeline"},
             {"method": "GET",  "path": "/candidate/{id}",    "description": "Get candidate details"},
         ]
@@ -676,9 +692,99 @@ async def get_candidate_json(candidate_id: UUID):
     return CandidateDetailResponse(**rec)
 
 
+@router.get("/jobs/{job_id}/screening/rank")
+async def get_job_screening_rank(job_id: UUID, top_n: int = 10):
+    """Ordered screening results for a job (requires migration 002 + prior screening runs)."""
+    n = max(1, min(top_n, 100))
+    try:
+        rows = await rank_screenings_for_job(str(job_id), top_n=n)
+    except Exception as e:
+        logger.exception("screening rank failed")
+        raise HTTPException(status_code=500, detail=str(e)) from e
+    return {"job_id": str(job_id), "top_n": n, "rankings": rows}
+
+
+@router.post("/candidates/{candidate_id}/resume/reindex")
+async def post_resume_reindex(candidate_id: UUID, background_tasks: BackgroundTasks):
+    """Queue async re-chunk + embed of resume_text/notes into pgvector."""
+    rec = await get_candidate_record(str(candidate_id))
+    if not rec:
+        raise HTTPException(status_code=404, detail="Candidate not found.")
+    background_tasks.add_task(reindex_candidate_resume, str(candidate_id))
+    return {"message": "Resume reindex queued.", "candidate_id": str(candidate_id)}
+
+
+@router.post("/candidates/{candidate_id}/resume/pdf", response_model=UploadResumePdfResponse)
+async def post_candidate_resume_pdf(
+    candidate_id: UUID,
+    background_tasks: BackgroundTasks,
+    file: UploadFile = File(..., description="Resume PDF from your computer"),
+):
+    """
+    Accept a local PDF, extract text server-side (pypdf), save to ``resume_text``,
+    and queue pgvector reindex. Max size from settings (default 5 MiB).
+    """
+    exists = await get_candidate_record(str(candidate_id))
+    if not exists:
+        raise HTTPException(status_code=404, detail="Candidate not found.")
+
+    raw = await file.read()
+    max_b = settings.resume_pdf_max_bytes
+    if len(raw) > max_b:
+        mib = max(max_b // (1024 * 1024), 1)
+        raise HTTPException(
+            status_code=413,
+            detail=f"PDF too large (max ~{mib} MiB).",
+        )
+    if not raw.startswith(b"%PDF"):
+        raise HTTPException(
+            status_code=400,
+            detail="File does not look like a PDF (missing %PDF header).",
+        )
+
+    ct = (file.content_type or "").lower().split(";")[0].strip()
+    if ct.startswith("image/") or ct in ("text/html", "text/plain"):
+        raise HTTPException(
+            status_code=400,
+            detail="Please upload a PDF file, not an image or HTML page.",
+        )
+
+    try:
+        text = extract_text_from_pdf_bytes(raw)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+
+    try:
+        rec = await patch_candidate_record(str(candidate_id), {"resume_text": text})
+    except ValueError as e:
+        msg = str(e)
+        if "EMAIL_CONFLICT" in msg:
+            raise HTTPException(status_code=409, detail=msg) from e
+        raise HTTPException(status_code=422, detail=msg) from e
+    except asyncpg.exceptions.UniqueViolationError as e:
+        raise HTTPException(status_code=409, detail="Email conflict.") from e
+    except Exception as e:
+        logger.exception("patch after PDF extract failed")
+        raise HTTPException(status_code=500, detail=str(e)) from e
+
+    if not rec:
+        raise HTTPException(status_code=404, detail="Candidate not found.")
+
+    background_tasks.add_task(reindex_candidate_resume, str(candidate_id))
+    return UploadResumePdfResponse(
+        message="Resume text extracted from PDF and saved. Vector reindex queued.",
+        extracted_chars=len(text),
+        candidate=CandidateDetailResponse(**rec),
+    )
+
+
 @router.patch("/candidates/{candidate_id}", response_model=CandidateDetailResponse)
-async def patch_candidate_endpoint(candidate_id: UUID, body: PatchCandidateRequest):
-    """Update name, email, phone, status, notes, or job link (no templated status emails)."""
+async def patch_candidate_endpoint(
+    candidate_id: UUID,
+    body: PatchCandidateRequest,
+    background_tasks: BackgroundTasks,
+):
+    """Update name, email, phone, status, notes, resume_text, or job link (no templated status emails)."""
     payload = body.model_dump(exclude_unset=True)
     if not payload:
         raise HTTPException(status_code=422, detail="No fields to update.")
@@ -701,6 +807,8 @@ async def patch_candidate_endpoint(candidate_id: UUID, body: PatchCandidateReque
         raise HTTPException(status_code=500, detail=str(e)) from e
     if not rec:
         raise HTTPException(status_code=404, detail="Candidate not found.")
+    if "resume_text" in payload:
+        background_tasks.add_task(reindex_candidate_resume, str(candidate_id))
     return CandidateDetailResponse(**rec)
 
 
