@@ -2,7 +2,7 @@
    AI Hiring Assistant — Frontend Application Logic
    ============================================================================= */
 
-const API_BASE = "http://localhost:8000";
+const API_BASE = ""; // Relative paths for same-origin deployment
 
 // ----- State -----
 let sessionId = crypto.randomUUID().replace(/-/g, "");
