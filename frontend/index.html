@@ -10,7 +10,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="style.css?v=8">
+    <link rel="stylesheet" href="style.css?v=9">
 </head>
 <body>
     <!-- Sidebar Navigation -->
@@ -293,6 +293,13 @@
                         </select>
                         <p class="form-hint">Create roles with <strong>JD Builder</strong> or Chat first if the list is empty.</p>
                     </div>
+                    <div class="form-group candidate-resume-upload add-candidate-resume">
+                        <label for="cand-resume-pdf">Resume <span class="optional">(optional PDF)</span></label>
+                        <p class="form-hint">If you choose a file, it uploads right after the candidate is saved (same as Pipeline → candidate → Upload PDF).</p>
+                        <div class="resume-upload-row">
+                            <input type="file" id="cand-resume-pdf" accept=".pdf,application/pdf" />
+                        </div>
+                    </div>
                     <div class="form-actions">
                         <button type="submit" class="btn btn-primary" id="btn-submit-candidate">Save candidate</button>
                     </div>
@@ -362,6 +369,15 @@
                     <label for="candidate-detail-notes">Notes</label>
                     <textarea id="candidate-detail-notes" rows="4" placeholder="Internal notes…"></textarea>
                 </div>
+                <div class="form-group candidate-resume-upload">
+                    <label for="candidate-detail-resume-pdf">Resume <span class="optional">(PDF from this computer)</span></label>
+                    <p class="form-hint">Text is extracted on the server and stored for screening / vector search. Scanned-only PDFs may need OCR first.</p>
+                    <div class="resume-upload-row">
+                        <input type="file" id="candidate-detail-resume-pdf" accept=".pdf,application/pdf" />
+                        <button type="button" class="btn btn-secondary" id="candidate-detail-btn-upload-pdf">Upload PDF</button>
+                    </div>
+                    <p class="form-hint" id="candidate-detail-resume-status" aria-live="polite"></p>
+                </div>
                 <div class="candidate-detail-readonly">
                     <p><strong>Interview scheduled:</strong> <span id="candidate-detail-interview-flag"></span></p>
                     <p><strong>Interview time:</strong> <span id="candidate-detail-interview-when"></span></p>
@@ -375,6 +391,6 @@
     </dialog>
 
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-    <script src="app.js?v=14"></script>
+    <script src="app.js?v=18"></script>
 </body>
 </html>

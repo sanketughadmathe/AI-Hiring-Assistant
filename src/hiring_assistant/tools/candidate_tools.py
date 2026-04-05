@@ -23,6 +23,34 @@ ALLOWED_CANDIDATE_STATUSES = frozenset(
     {"Applied", "Screening", "Interview", "Offer", "Hired", "Rejected"}
 )
 
+_SQL_CANDIDATE_DETAIL = """
+    SELECT c.candidate_id, c.name, c.email, c.phone, c.job_id, c.status,
+           c.interview_scheduled, c.interview_datetime, c.notes, c.resume_text,
+           c.created_at, c.updated_at, j.title AS job_title
+    FROM candidates c
+    LEFT JOIN jobs j ON c.job_id = j.job_id
+    WHERE c.candidate_id = $1::uuid
+"""
+
+_SQL_CANDIDATE_DETAIL_LEGACY = """
+    SELECT c.candidate_id, c.name, c.email, c.phone, c.job_id, c.status,
+           c.interview_scheduled, c.interview_datetime, c.notes,
+           c.created_at, c.updated_at, j.title AS job_title
+    FROM candidates c
+    LEFT JOIN jobs j ON c.job_id = j.job_id
+    WHERE c.candidate_id = $1::uuid
+"""
+
+
+async def _fetch_candidate_detail_row(
+    conn: asyncpg.Connection, candidate_id: str
+) -> Optional[asyncpg.Record]:
+    """Prefer schema with resume_text (002); fall back to 001-only databases."""
+    try:
+        return await conn.fetchrow(_SQL_CANDIDATE_DETAIL, candidate_id)
+    except asyncpg.exceptions.UndefinedColumnError:
+        return await conn.fetchrow(_SQL_CANDIDATE_DETAIL_LEGACY, candidate_id)
+
 
 async def insert_candidate_record(
     name: str, email: str, phone: Optional[str], job_id: str
@@ -105,7 +133,12 @@ async def add_candidate(name: str, email: str, phone: Optional[str], job_id: str
     except asyncpg.exceptions.UniqueViolationError:
         return "Error: A candidate with this email already exists."
 
-    return f"Successfully added candidate '{name_clean}' with ID: {cid}"
+    return (
+        f"Successfully added candidate '{name_clean}' with ID: {cid}.\n\n"
+        "Important: Ask the recruiter in your **next reply** whether they can upload this candidate's "
+        "resume (PDF) in the HireAI web app: open **Pipeline**, click the candidate, then **Resume → "
+        "Upload PDF** (or use **Add candidate** with optional PDF). Resumes power screening and vector search."
+    )
 
 
 def _format_job_details_block(
@@ -329,6 +362,7 @@ def _candidate_record_to_dict(row: Any) -> Dict[str, Any]:
         "interview_scheduled": bool(row["interview_scheduled"]),
         "interview_datetime": iso(row["interview_datetime"]),
         "notes": row["notes"] or "",
+        "resume_text": (row["resume_text"] or "") if "resume_text" in row else "",
         "created_at": iso(row["created_at"]),
         "updated_at": iso(row["updated_at"]),
     }
@@ -338,17 +372,7 @@ async def get_candidate_record(candidate_id: str) -> Optional[Dict[str, Any]]:
     """Return candidate row as a dict for JSON APIs, or None if not found."""
     pool = await get_db_pool()
     async with pool.acquire() as conn:
-        row = await conn.fetchrow(
-            """
-            SELECT c.candidate_id, c.name, c.email, c.phone, c.job_id, c.status,
-                   c.interview_scheduled, c.interview_datetime, c.notes,
-                   c.created_at, c.updated_at, j.title AS job_title
-            FROM candidates c
-            LEFT JOIN jobs j ON c.job_id = j.job_id
-            WHERE c.candidate_id = $1::uuid
-            """,
-            candidate_id,
-        )
+        row = await _fetch_candidate_detail_row(conn, candidate_id)
     if not row:
         return None
     return _candidate_record_to_dict(row)
@@ -427,6 +451,12 @@ async def patch_candidate_record(
             vals.append(None if note_val is None else str(note_val))
             n += 1
 
+        if "resume_text" in updates:
+            rt = updates["resume_text"]
+            fragments.append(f"resume_text = ${n}")
+            vals.append(None if rt is None else str(rt))
+            n += 1
+
         if "job_id" in updates:
             jid = updates["job_id"]
             if jid is None:
@@ -443,17 +473,7 @@ async def patch_candidate_record(
                 n += 1
 
         if not fragments:
-            row = await conn.fetchrow(
-                """
-                SELECT c.candidate_id, c.name, c.email, c.phone, c.job_id, c.status,
-                       c.interview_scheduled, c.interview_datetime, c.notes,
-                       c.created_at, c.updated_at, j.title AS job_title
-                FROM candidates c
-                LEFT JOIN jobs j ON c.job_id = j.job_id
-                WHERE c.candidate_id = $1::uuid
-                """,
-                candidate_id,
-            )
+            row = await _fetch_candidate_detail_row(conn, candidate_id)
             return _candidate_record_to_dict(row) if row else None
 
         fragments.append(f"updated_at = ${n}")
@@ -465,19 +485,16 @@ async def patch_candidate_record(
             f"UPDATE candidates SET {', '.join(fragments)} "
             f"WHERE candidate_id = ${wid}::uuid"
         )
-        await conn.execute(sql, *vals)
+        try:
+            await conn.execute(sql, *vals)
+        except asyncpg.exceptions.UndefinedColumnError as e:
+            if "resume_text" in str(e).lower():
+                raise ValueError(
+                    "resume_text requires DB migration 002_resume_screening.sql (run scripts/apply_screening_migration.sh)."
+                ) from e
+            raise
 
-        row = await conn.fetchrow(
-            """
-            SELECT c.candidate_id, c.name, c.email, c.phone, c.job_id, c.status,
-                   c.interview_scheduled, c.interview_datetime, c.notes,
-                   c.created_at, c.updated_at, j.title AS job_title
-            FROM candidates c
-            LEFT JOIN jobs j ON c.job_id = j.job_id
-            WHERE c.candidate_id = $1::uuid
-            """,
-            candidate_id,
-        )
+        row = await _fetch_candidate_detail_row(conn, candidate_id)
         return _candidate_record_to_dict(row) if row else None
 
 

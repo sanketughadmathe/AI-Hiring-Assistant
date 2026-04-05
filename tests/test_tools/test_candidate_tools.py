@@ -1,3 +1,4 @@
+import re
 import pytest
 import uuid
 from typing import Optional
@@ -30,7 +31,13 @@ async def test_candidate_lifecycle():
         job_id=job_id
     )
     assert "Successfully added candidate" in add_res
-    candidate_id = add_res.split("ID: ")[-1].strip()
+    m = re.search(
+        r"with ID:\s*([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})",
+        add_res,
+        re.I,
+    )
+    assert m, add_res
+    candidate_id = m.group(1)
     
     # 3. Get Pipeline
     pipeline_res = await get_pipeline(job_id=job_id)
