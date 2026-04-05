@@ -10,7 +10,8 @@ from hiring_assistant.tools.job_tools import (
     create_job,
     get_job,
     update_job,
-    list_jobs
+    list_jobs,
+    match_job_for_update,
 )
 from hiring_assistant.config import settings
 
@@ -20,6 +21,6 @@ from hiring_assistant.config import settings
 jd_agent = Agent(
     name="jd_agent",
     instruction=JD_AGENT_SYSTEM_PROMPT,
-    tools=[create_job, get_job, update_job, list_jobs],
+    tools=[create_job, get_job, update_job, list_jobs, match_job_for_update],
     model="gemini-2.5-flash"
 )

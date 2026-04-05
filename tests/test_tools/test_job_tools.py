@@ -3,7 +3,13 @@ import asyncpg
 import os
 import uuid
 from dotenv import load_dotenv
-from hiring_assistant.tools.job_tools import create_job, get_job, update_job, list_jobs
+from hiring_assistant.tools.job_tools import (
+    create_job,
+    delete_job_record,
+    get_job,
+    update_job,
+    list_jobs,
+)
 
 load_dotenv()
 
@@ -50,3 +56,5 @@ async def test_create_and_get_job():
     list_result = await list_jobs()
     assert "Found" in list_result
     assert title + " Updated" in list_result
+
+    assert await delete_job_record(job_id) is True

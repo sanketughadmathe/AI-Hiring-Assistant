@@ -1,87 +1,111 @@
-import os
-from typing import List
-from google.oauth2.credentials import Credentials
-from google_auth_oauthlib.flow import InstalledAppFlow
-from google.auth.transport.requests import Request
+import uuid
+
 from googleapiclient.discovery import build
+
+from hiring_assistant.integrations.gmail_client import (
+    get_google_workspace_credentials,
+    send_gmail_message,
+)
 from mcp.server.fastmcp import FastMCP
 
-# Define SCOPES
-SCOPES = [
-    "https://www.googleapis.com/auth/calendar.events",
-    "https://www.googleapis.com/auth/gmail.send"
-]
 
 def get_credentials():
-    creds = None
-    if os.path.exists("token.json"):
-        creds = Credentials.from_authorized_user_file("token.json", SCOPES)
-    if not creds or not creds.valid:
-        if creds and creds.expired and creds.refresh_token:
-            creds.refresh(Request())
-        else:
-            if not os.path.exists("credentials.json"):
-                raise FileNotFoundError("credentials.json not found for Google Workspace Auth")
-            flow = InstalledAppFlow.from_client_secrets_file("credentials.json", SCOPES)
-            creds = flow.run_local_server(port=0)
-        with open("token.json", "w") as token:
-            token.write(creds.to_json())
-    return creds
+    return get_google_workspace_credentials()
+
+
+def extract_meet_link_from_calendar_event(event: dict) -> str:
+    """Best-effort Google Meet URL from Calendar API event resource (for tests and formatting)."""
+    cd = event.get("conferenceData") or {}
+    points = cd.get("entryPoints") or []
+    for ep in points:
+        if ep.get("entryPointType") == "video" and ep.get("uri"):
+            return str(ep["uri"]).strip()
+    for ep in points:
+        uri = ep.get("uri")
+        if uri:
+            return str(uri).strip()
+    return ""
+
 
 app = FastMCP("Google Workspace Server")
 
+
 @app.tool()
-def create_calendar_event(summary: str, description: str, start_time: str, end_time: str, attendees: list[str]) -> str:
-    """Create a Google Calendar event.
-    
+def create_calendar_event(
+    summary: str,
+    description: str,
+    start_time: str,
+    end_time: str,
+    attendees: list[str],
+    add_google_meet: bool = True,
+) -> str:
+    """Create a Google Calendar event. For candidate interviews, keep add_google_meet=true (default) so attendees get a Google Meet link.
+
     Args:
         summary: Event title
         description: Event description
         start_time: ISO format string e.g., '2026-04-10T15:00:00-07:00'
         end_time: ISO format string e.g., '2026-04-10T16:00:00-07:00'
-        attendees: List of email addresses
+        attendees: List of email addresses (include the candidate's email)
+        add_google_meet: If true (default), attach a Google Meet conference to the event. Do not set false for interviews unless the user explicitly asked for no video link.
     """
     creds = get_credentials()
     service = build("calendar", "v3", credentials=creds)
-    
-    event = {
+
+    event_body: dict = {
         "summary": summary,
         "description": description,
         "start": {"dateTime": start_time},
         "end": {"dateTime": end_time},
         "attendees": [{"email": email} for email in attendees],
     }
-    
-    event = service.events().insert(calendarId="primary", sendUpdates="all", body=event).execute()
-    return f"Event created: {event.get('htmlLink')}"
+
+    if add_google_meet:
+        event_body["conferenceData"] = {
+            "createRequest": {
+                "requestId": uuid.uuid4().hex,
+                "conferenceSolutionKey": {"type": "hangoutsMeet"},
+            }
+        }
+
+    insert_kwargs: dict = {
+        "calendarId": "primary",
+        "body": event_body,
+        "sendUpdates": "all",
+    }
+    if add_google_meet:
+        insert_kwargs["conferenceDataVersion"] = 1
+
+    created = service.events().insert(**insert_kwargs).execute()
+
+    event_id = created.get("id") or ""
+    html_link = created.get("htmlLink") or ""
+    meet_link = extract_meet_link_from_calendar_event(created)
+    meet_line = (
+        f"Google Meet: {meet_link}"
+        if meet_link
+        else "Google Meet: (not available — check Calendar event or Workspace settings)"
+    )
+
+    return (
+        f"Event ID: {event_id}\n"
+        f"Calendar link: {html_link}\n"
+        f"{meet_line}\n"
+        "Use Event ID for create_interview_log; include the Meet and Calendar links in candidate email."
+    )
+
 
 @app.tool()
 def send_email(to: str, subject: str, body: str) -> str:
     """Send an email using Gmail.
-    
+
     Args:
         to: Recipient email address
         subject: Email subject
         body: Exact Email body
     """
-    import base64
-    from email.message import EmailMessage
-    
-    creds = get_credentials()
-    service = build("gmail", "v1", credentials=creds)
-    
-    message = EmailMessage()
-    message.set_content(body)
-    message["To"] = to
-    message["From"] = "me"
-    message["Subject"] = subject
-    
-    encoded_message = base64.urlsafe_b64encode(message.as_bytes()).decode()
-    
-    create_message = {"raw": encoded_message}
-    
-    sent_message = service.users().messages().send(userId="me", body=create_message).execute()
-    return f"Message sent. Message Id: {sent_message['id']}"
+    return send_gmail_message(to, subject, body)
+
 
 if __name__ == "__main__":
     app.run()

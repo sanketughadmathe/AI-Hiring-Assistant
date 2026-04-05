@@ -3,8 +3,11 @@ FastAPI application shell and configuration.
 """
 
 from contextlib import asynccontextmanager
+from pathlib import Path
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from google.adk.apps.app import App
 from google.adk.runners import InMemoryRunner
@@ -20,6 +23,9 @@ from hiring_assistant.agents.primary_agent import primary_agent
 import logging
 
 logger = logging.getLogger(__name__)
+
+# Repo root (…/AI-Hiring-Assistant) when running from src layout
+_FRONTEND_DIR = Path(__file__).resolve().parent.parent.parent / "frontend"
 
 # Global instances available to the API routes
 app_instance: App | None = None
@@ -61,25 +67,25 @@ app = FastAPI(
     lifespan=lifespan
 )
 
+# Browsers reject allow_origins=["*"] together with allow_credentials=True.
+# Use * without credentials so file:// or other static dev servers can call the API.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 # Import routes after app definition
 from hiring_assistant.api import routes
+
 app.include_router(routes.router)
 
-import os
-from fastapi.staticfiles import StaticFiles
-
-# Mount frontend
-ROOT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-frontend_dir = os.path.join(ROOT_DIR, "frontend")
-if os.path.exists(frontend_dir):
-    app.mount("/", StaticFiles(directory=frontend_dir, html=True), name="frontend")
-else:
-    logger.warning(f"Frontend directory not found at {frontend_dir}. UI will not be served.")
+# Serve the SPA from the same origin as the API (avoids CORS when using http://localhost:8000/)
+if _FRONTEND_DIR.is_dir():
+    app.mount(
+        "/",
+        StaticFiles(directory=str(_FRONTEND_DIR), html=True),
+        name="frontend",
+    )

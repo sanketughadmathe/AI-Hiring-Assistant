@@ -105,3 +105,4 @@ CREATE OR REPLACE TRIGGER trigger_candidates_updated_at
     BEFORE UPDATE ON candidates
     FOR EACH ROW
     EXECUTE FUNCTION update_updated_at_column();
+

@@ -23,17 +23,25 @@ SAMPLE_JOBS = [
     {
         "title": "Senior Python Engineer",
         "description": (
-            "We are looking for a Senior Python Engineer with strong experience "
-            "in FastAPI, async programming, and cloud-native development on GCP. "
-            "You will design and build scalable microservices, mentor junior "
-            "engineers, and contribute to our AI platform architecture."
+            "About the role: We need a senior backend engineer to own services built "
+            "with FastAPI on PostgreSQL—designing APIs, data models, and reliable "
+            "deployments as we scale our platform.\n\n"
+            "What you will do: Design and implement REST/JSON APIs with OpenAPI; "
+            "model schemas, migrations, and indexes in PostgreSQL; improve latency "
+            "and correctness with profiling and tests; review code and mentor "
+            "engineers; partner with product on technical tradeoffs.\n\n"
+            "Tech stack: Python 3.11+, FastAPI, Pydantic, SQLAlchemy 2.0 or SQLModel, "
+            "Alembic, PostgreSQL, pytest, Docker, GCP.\n\n"
+            "Success in 6 months: Critical paths documented and tested; measurable "
+            "API reliability; junior engineers supported through reviews and pairing."
         ),
         "requirements": [
-            "5+ years Python experience",
-            "FastAPI / Django expertise",
-            "AWS or GCP cloud experience",
-            "Strong SQL and database design skills",
-            "Experience with async programming (asyncio, asyncpg)",
+            "5+ years professional Python, including production web services",
+            "FastAPI (or similar ASGI framework) and OpenAPI-style API design",
+            "PostgreSQL: schema design, migrations, indexing, and query tuning",
+            "Async Python (asyncio); experience with async DB drivers (e.g. asyncpg) a plus",
+            "pytest and CI; comfortable with Docker and cloud deploys (GCP preferred)",
+            "Nice to have: prior work on high-traffic or data-heavy APIs",
         ],
         "status": "open",
     },
