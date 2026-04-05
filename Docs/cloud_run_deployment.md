@@ -68,3 +68,13 @@ The app uses `credentials.json` and `token.json` for Gmail and Google Calendar M
 
 - By deploying with `--source .`, these files will be automatically packaged into the deployment (because they aren't `.gcloudignore`'d) and your agents will have the proper permissions.
 - **Production Best Practice**: For enhanced security in a production environment, avoid leaving `token.json` or `credentials.json` in the filesystem. Consider migrating these secrets to **Google Cloud Secret Manager** and reading them directly within your Python scripts.
+
+## 5. Front-End Deployment
+
+The application is now configured to automatically serve the `frontend/` directory directly from the FastAPI backend on the root path `/`. 
+
+This means that when you deploy to Cloud Run, **the frontend is deployed alongside it**. There is no need for a separate static hosting provider.
+
+Because the frontend and backend share the same origin URL on Cloud Run, `frontend/app.js` is set up to use relative endpoints (`const API_BASE = "";`).
+
+You can simply navigate to your Cloud Run URL in a browser and the HireAI UI will load automatically and connect to the correct backend APIs.

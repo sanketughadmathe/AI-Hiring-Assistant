@@ -72,3 +72,14 @@ app.add_middleware(
 # Import routes after app definition
 from hiring_assistant.api import routes
 app.include_router(routes.router)
+
+import os
+from fastapi.staticfiles import StaticFiles
+
+# Mount frontend
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+frontend_dir = os.path.join(ROOT_DIR, "frontend")
+if os.path.exists(frontend_dir):
+    app.mount("/", StaticFiles(directory=frontend_dir, html=True), name="frontend")
+else:
+    logger.warning(f"Frontend directory not found at {frontend_dir}. UI will not be served.")

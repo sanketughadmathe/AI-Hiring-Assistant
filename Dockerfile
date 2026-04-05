@@ -28,6 +28,7 @@ WORKDIR /app
 # Copy virtualenv and source from builder
 COPY --from=builder /app/.venv /app/.venv
 COPY --from=builder /app/src /app/src
+COPY frontend/ /app/frontend/
 
 # Copy Google Workspace credentials (needed for MCP tools)
 COPY credentials.json token.json ./

@@ -33,21 +33,7 @@ class RunResponse(BaseModel):
 # Endpoints
 # -----------------
 
-@router.get("/")
-async def root():
-    """Root endpoint — API overview."""
-    return {
-        "name": "AI Hiring Assistant API",
-        "version": "1.0.0",
-        "docs": "/docs",
-        "endpoints": [
-            {"method": "GET",  "path": "/health",            "description": "Health check"},
-            {"method": "POST", "path": "/run",               "description": "Chat with the AI hiring assistant"},
-            {"method": "GET",  "path": "/jobs",              "description": "List all jobs"},
-            {"method": "GET",  "path": "/pipeline",          "description": "View the hiring pipeline"},
-            {"method": "GET",  "path": "/candidate/{id}",    "description": "Get candidate details"},
-        ]
-    }
+
 
 
 @router.get("/health")
