@@ -11,11 +11,11 @@ COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
 
 WORKDIR /app
 
-# Copy dependency files first (layer caching)
-COPY pyproject.toml uv.lock ./
+# Copy dependency manifest (uv.lock is optional; add `uv lock` locally for reproducible --frozen builds)
+COPY pyproject.toml ./
 
-# Install production dependencies only (no dev group)
-RUN uv sync --frozen --no-dev --no-install-project
+# Install production dependencies only (no dev group). Resolves from pyproject.toml when no lock file.
+RUN uv sync --no-dev --no-install-project
 
 # Copy application source
 COPY src/ src/

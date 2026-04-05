@@ -3,12 +3,14 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <!-- If you open this file with Live Server or another static host, set your FastAPI URL (default auto-uses port 8000 on localhost). -->
+    <meta name="hireai-api-base" content="">
     <title>AI Hiring Assistant</title>
     <meta name="description" content="Multi-agent AI recruitment system powered by Google ADK and AlloyDB">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="style.css?v=4">
+    <link rel="stylesheet" href="style.css?v=9">
 </head>
 <body>
     <!-- Sidebar Navigation -->
@@ -39,6 +41,13 @@
                 </svg>
                 <span>Jobs</span>
             </button>
+            <button class="nav-item" data-view="jd-builder" id="nav-jd-builder">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                    <polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>
+                </svg>
+                <span>JD Builder</span>
+            </button>
             <button class="nav-item" data-view="pipeline" id="nav-pipeline">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
@@ -47,6 +56,14 @@
                     <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
                 </svg>
                 <span>Pipeline</span>
+            </button>
+            <button class="nav-item" data-view="add-candidate" id="nav-add-candidate">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
+                    <circle cx="8.5" cy="7" r="4"/>
+                    <line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/>
+                </svg>
+                <span>Add candidate</span>
             </button>
         </nav>
 
@@ -67,7 +84,8 @@
         </div>
     </aside>
 
-    <!-- Main Content -->
+    <!-- Main area + quick panel -->
+    <div class="workspace">
     <main class="main-content">
         <!-- Chat View -->
         <section class="view active" id="view-chat">
@@ -96,10 +114,10 @@
                         <h2>Welcome to HireAI</h2>
                         <p>I can help you manage your entire recruitment pipeline. Try one of these:</p>
                         <div class="suggestions">
-                            <button class="suggestion" data-prompt="Create a Job Description for a Senior Python Engineer focusing on FastAPI and PostgreSQL">📝 Create a Job Description</button>
+                            <button type="button" class="suggestion" data-open-view="jd-builder">📝 Create a Job Description</button>
                             <button class="suggestion" data-prompt="Show me all open jobs">📋 List Open Jobs</button>
                             <button class="suggestion" data-prompt="Show me the current hiring pipeline">👥 View Hiring Pipeline</button>
-                            <button class="suggestion" data-prompt="Add a candidate named Alex Johnson, email alex@example.com, phone 555-1234, applying for Senior Python Engineer">➕ Add a Candidate</button>
+                            <button type="button" class="suggestion" data-open-view="add-candidate">➕ Add a Candidate</button>
                         </div>
                     </div>
                 </div>
@@ -123,7 +141,7 @@
             <header class="view-header">
                 <div>
                     <h1>Job Listings</h1>
-                    <p class="subtitle">All job postings from the database.</p>
+                    <p class="subtitle">Each job has a status: <strong>Open</strong> (accepting applicants) or <strong>Closed</strong> (not hiring). Draft and paused are also supported.</p>
                 </div>
                 <button class="btn btn-primary" id="btn-refresh-jobs">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -134,6 +152,94 @@
             </header>
             <div class="card-grid" id="jobs-grid">
                 <div class="loading-state">Loading jobs...</div>
+            </div>
+        </section>
+
+        <!-- JD Builder: selection-first template + optional AI polish -->
+        <section class="view" id="view-jd-builder">
+            <header class="view-header">
+                <div>
+                    <h1>JD Builder</h1>
+                    <p class="subtitle">Pick skills and context like a job portal, preview an instant template, optionally <strong>Polish with AI</strong>, then <strong>Save</strong>—nothing is stored until you save.</p>
+                </div>
+            </header>
+            <div class="form-page jd-builder-page">
+                <div class="jd-builder-layout">
+                    <div class="card-form jd-builder-card">
+                        <h3 class="jd-builder-section-title">Role &amp; context</h3>
+                        <div class="form-group">
+                            <label for="jd-title">Job title <span class="req">*</span></label>
+                            <input type="text" id="jd-title" list="jd-title-presets" maxlength="255" placeholder="e.g. Senior Python Engineer" autocomplete="off" />
+                            <datalist id="jd-title-presets">
+                                <option value="Senior Python Engineer"></option>
+                                <option value="Backend Engineer"></option>
+                                <option value="Full Stack Engineer"></option>
+                                <option value="Staff Engineer"></option>
+                                <option value="DevOps Engineer"></option>
+                                <option value="Data Engineer"></option>
+                                <option value="ML Engineer"></option>
+                                <option value="Frontend Engineer"></option>
+                                <option value="Engineering Manager"></option>
+                            </datalist>
+                        </div>
+                        <div class="form-group">
+                            <label for="jd-seniority">Seniority</label>
+                            <select id="jd-seniority">
+                                <option value="junior">Junior</option>
+                                <option value="mid">Mid-level</option>
+                                <option value="senior" selected>Senior</option>
+                                <option value="staff">Staff</option>
+                                <option value="lead">Lead</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label for="jd-remote">Work arrangement</label>
+                            <select id="jd-remote">
+                                <option value="remote_friendly" selected>Remote-friendly</option>
+                                <option value="hybrid">Hybrid</option>
+                                <option value="onsite">Primarily on-site</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label for="jd-company-notes">Company / product context <span class="optional">(optional)</span></label>
+                            <textarea id="jd-company-notes" rows="3" placeholder="One or two sentences: what you build, who you serve…"></textarea>
+                        </div>
+                        <h3 class="jd-builder-section-title">Skills</h3>
+                        <p class="form-hint">Click a tag to cycle: <strong>off</strong> → <strong>must-have</strong> → <strong>nice-to-have</strong> → off.</p>
+                        <div class="form-group jd-filter-wrap">
+                            <label for="jd-skill-filter" class="sr-only">Filter skills</label>
+                            <input type="search" id="jd-skill-filter" placeholder="Filter skills…" autocomplete="off" />
+                        </div>
+                        <div class="jd-chip-grid" id="jd-skill-bank" aria-label="Skill tags"></div>
+                        <div class="form-group">
+                            <label for="jd-custom-skill">Add custom skill</label>
+                            <div class="jd-custom-row">
+                                <input type="text" id="jd-custom-skill" maxlength="80" placeholder="e.g. Temporal" />
+                                <button type="button" class="btn btn-secondary" id="jd-add-custom">Add</button>
+                            </div>
+                        </div>
+                        <div class="form-actions">
+                            <button type="button" class="btn btn-primary" id="jd-btn-template">Update preview from selections</button>
+                        </div>
+                    </div>
+                    <div class="card-form jd-preview-card">
+                        <h3 class="jd-builder-section-title">Preview</h3>
+                        <p class="form-hint">Edit freely. <strong>Update preview from selections</strong> rebuilds from tags; <strong>Polish with AI</strong> refines the current text.</p>
+                        <div class="form-group">
+                            <label for="jd-preview-description">Description</label>
+                            <textarea id="jd-preview-description" class="jd-large-textarea" rows="20" placeholder="Use the button on the left to generate a template from your selections."></textarea>
+                        </div>
+                        <div class="form-group">
+                            <label for="jd-preview-requirements">Requirements <span class="optional">(one per line)</span></label>
+                            <textarea id="jd-preview-requirements" class="jd-large-textarea" rows="12" placeholder="One requirement per line."></textarea>
+                        </div>
+                        <div class="form-actions jd-builder-actions">
+                            <button type="button" class="btn btn-secondary" id="jd-btn-polish">Polish with AI</button>
+                            <button type="button" class="btn btn-primary" id="jd-btn-save">Save job to database</button>
+                        </div>
+                        <p class="form-feedback" id="jd-builder-feedback" role="status" aria-live="polite"></p>
+                    </div>
+                </div>
             </div>
         </section>
 
@@ -155,9 +261,136 @@
                 <div class="loading-state">Loading pipeline...</div>
             </div>
         </section>
+
+        <!-- Add candidate form -->
+        <section class="view" id="view-add-candidate">
+            <header class="view-header">
+                <div>
+                    <h1>Add candidate</h1>
+                    <p class="subtitle">Enter details below. Email must be <strong>@gmail.com</strong> or <strong>@icloud.com</strong> (or domains configured on the server). Phone is optional.</p>
+                </div>
+            </header>
+            <div class="form-page">
+                <form class="candidate-form card-form" id="form-add-candidate">
+                    <div class="form-group">
+                        <label for="cand-name">Full name <span class="req">*</span></label>
+                        <input type="text" id="cand-name" name="name" required maxlength="255" autocomplete="name" placeholder="Jane Doe" />
+                    </div>
+                    <div class="form-group">
+                        <label for="cand-email">Email <span class="req">*</span></label>
+                        <input type="email" id="cand-email" name="email" required placeholder="name@gmail.com" />
+                        <p class="form-hint">Allowed domains: gmail.com, icloud.com (unless your admin added others).</p>
+                    </div>
+                    <div class="form-group">
+                        <label for="cand-phone">Phone <span class="optional">(optional)</span></label>
+                        <input type="tel" id="cand-phone" name="phone" inputmode="tel" placeholder="+1 555 123 4567" />
+                        <p class="form-hint">10–15 digits; optional leading +.</p>
+                    </div>
+                    <div class="form-group">
+                        <label for="cand-job">Job <span class="req">*</span></label>
+                        <select id="cand-job" name="job_id" required>
+                            <option value="">Loading jobs…</option>
+                        </select>
+                        <p class="form-hint">Create roles with <strong>JD Builder</strong> or Chat first if the list is empty.</p>
+                    </div>
+                    <div class="form-group candidate-resume-upload add-candidate-resume">
+                        <label for="cand-resume-pdf">Resume <span class="optional">(optional PDF)</span></label>
+                        <p class="form-hint">If you choose a file, it uploads right after the candidate is saved (same as Pipeline → candidate → Upload PDF).</p>
+                        <div class="resume-upload-row">
+                            <input type="file" id="cand-resume-pdf" accept=".pdf,application/pdf" />
+                        </div>
+                    </div>
+                    <div class="form-actions">
+                        <button type="submit" class="btn btn-primary" id="btn-submit-candidate">Save candidate</button>
+                    </div>
+                    <p class="form-feedback" id="candidate-form-feedback" role="status" aria-live="polite"></p>
+                </form>
+            </div>
+        </section>
     </main>
 
+    <aside class="quick-panel" id="quick-panel" aria-label="Quick actions">
+        <h3 class="quick-panel-title">Quick actions</h3>
+        <p class="quick-panel-sub">Start a task in chat or use tools</p>
+        <div class="quick-actions-root" id="quick-actions-root"></div>
+    </aside>
+    </div>
+
+    <dialog id="job-jd-dialog" class="job-jd-dialog" aria-labelledby="job-jd-dialog-title">
+        <div class="job-jd-dialog-inner">
+            <header class="job-jd-dialog-header">
+                <h2 id="job-jd-dialog-title"></h2>
+                <span id="job-jd-dialog-status" class="job-jd-dialog-status"></span>
+            </header>
+            <p class="job-jd-dialog-id" id="job-jd-dialog-id"></p>
+            <div class="job-jd-dialog-body">
+                <h3>Description</h3>
+                <div id="job-jd-dialog-description" class="markdown-body job-jd-dialog-md"></div>
+                <h3>Requirements</h3>
+                <ul id="job-jd-dialog-requirements" class="job-jd-dialog-reqs"></ul>
+            </div>
+            <form method="dialog" class="job-jd-dialog-footer">
+                <button type="submit" class="btn btn-primary">Close</button>
+            </form>
+        </div>
+    </dialog>
+
+    <dialog id="candidate-detail-dialog" class="job-jd-dialog candidate-detail-dialog" aria-labelledby="candidate-detail-title">
+        <div class="job-jd-dialog-inner">
+            <header class="job-jd-dialog-header">
+                <h2 id="candidate-detail-title">Candidate</h2>
+                <span id="candidate-detail-status-pill" class="status-pill applied"></span>
+            </header>
+            <p class="job-jd-dialog-id" id="candidate-detail-id"></p>
+            <div class="job-jd-dialog-body candidate-detail-body">
+                <p class="candidate-detail-feedback" id="candidate-detail-feedback" role="status" aria-live="polite"></p>
+                <div class="form-group">
+                    <label for="candidate-detail-name">Full name</label>
+                    <input type="text" id="candidate-detail-name" maxlength="255" autocomplete="name" />
+                </div>
+                <div class="form-group">
+                    <label for="candidate-detail-email">Email</label>
+                    <input type="email" id="candidate-detail-email" autocomplete="email" />
+                </div>
+                <div class="form-group">
+                    <label for="candidate-detail-phone">Phone <span class="optional">(optional)</span></label>
+                    <input type="tel" id="candidate-detail-phone" inputmode="tel" />
+                </div>
+                <div class="form-group">
+                    <label for="candidate-detail-job">Role / job</label>
+                    <select id="candidate-detail-job"></select>
+                    <p class="form-hint">Unlink from a role by choosing “No job linked”.</p>
+                </div>
+                <div class="form-group">
+                    <label for="candidate-detail-status">Pipeline status</label>
+                    <select id="candidate-detail-status"></select>
+                </div>
+                <div class="form-group">
+                    <label for="candidate-detail-notes">Notes</label>
+                    <textarea id="candidate-detail-notes" rows="4" placeholder="Internal notes…"></textarea>
+                </div>
+                <div class="form-group candidate-resume-upload">
+                    <label for="candidate-detail-resume-pdf">Resume <span class="optional">(PDF from this computer)</span></label>
+                    <p class="form-hint">Text is extracted on the server and stored for screening / vector search. Scanned-only PDFs may need OCR first.</p>
+                    <div class="resume-upload-row">
+                        <input type="file" id="candidate-detail-resume-pdf" accept=".pdf,application/pdf" />
+                        <button type="button" class="btn btn-secondary" id="candidate-detail-btn-upload-pdf">Upload PDF</button>
+                    </div>
+                    <p class="form-hint" id="candidate-detail-resume-status" aria-live="polite"></p>
+                </div>
+                <div class="candidate-detail-readonly">
+                    <p><strong>Interview scheduled:</strong> <span id="candidate-detail-interview-flag"></span></p>
+                    <p><strong>Interview time:</strong> <span id="candidate-detail-interview-when"></span></p>
+                </div>
+            </div>
+            <div class="job-jd-dialog-footer candidate-detail-footer">
+                <button type="button" class="btn btn-secondary" id="candidate-detail-btn-close">Close</button>
+                <button type="button" class="btn btn-primary" id="candidate-detail-btn-save">Save changes</button>
+            </div>
+        </div>
+    </dialog>
+
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-    <script src="app.js?v=4"></script>
+    <script src="app.js?v=18"></script>
 </body>
 </html>

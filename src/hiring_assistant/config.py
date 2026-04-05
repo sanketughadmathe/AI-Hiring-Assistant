@@ -34,14 +34,38 @@ class Settings(BaseSettings):
     calendar_mcp_url: str = "https://gcal.mcp.claude.com/mcp"
     gmail_mcp_url: str = "https://gmail.mcp.claude.com/mcp"
 
+    # --- Candidate form / validation ---
+    # Comma-separated domains (case-insensitive). Empty uses gmail.com + icloud.com.
+    candidate_email_allowed_domains: str = "gmail.com,icloud.com"
+
     # --- Application ---
     app_name: str = "hiring_assistant"
     app_env: str = "development"
     log_level: str = "INFO"
 
+    # --- Resume embeddings (Google GenAI) + pgvector dimension ---
+    # Use gemini-embedding-001 + output_dimensionality (see resume_embeddings.py).
+    # Override with EMBEDDING_MODEL if needed; must match vector(dim) in 003_pgvector_resume_chunks.sql.
+    embedding_model: str = "gemini-embedding-001"
+    embedding_dimensions: int = 768
+    screening_chunk_chars: int = 1200
+    screening_chunk_overlap: int = 200
+    screening_retrieval_top_k: int = 5
+
+    # After screening, map decision → pipeline status + templated email (update_status)
+    screening_auto_pipeline_update: bool = True
+
+    # Local PDF resume upload (extract text server-side)
+    resume_pdf_max_bytes: int = 5 * 1024 * 1024  # 5 MiB
+
     @property
     def is_production(self) -> bool:
         return self.app_env == "production"
+
+    @property
+    def candidate_email_allowed_domains_set(self) -> set[str]:
+        parts = [p.strip().lower() for p in self.candidate_email_allowed_domains.split(",") if p.strip()]
+        return set(parts) if parts else {"gmail.com", "icloud.com"}
 
 
 # Singleton — import this everywhere

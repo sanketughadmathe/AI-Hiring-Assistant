@@ -40,7 +40,10 @@ async def run_workflow(session_id: str):
 
         # 1. Test JD Agent Workflow
         print("--- Testing JD Agent Delegation ---")
-        await ask_agent("Can you create a Job Description for a Senior Python Engineer? Focus on FastAPI and PostgreSQL.")
+        await ask_agent(
+            "Create and save a job posting for Senior Python Engineer (FastAPI, PostgreSQL). "
+            "Include concrete stack and responsibilities; persist with create_job when done."
+        )
         
         # 2. Test Candidate Agent Workflow
         print("--- Testing Candidate Agent Delegation ---")
