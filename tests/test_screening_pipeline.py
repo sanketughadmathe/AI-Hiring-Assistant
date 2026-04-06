@@ -6,8 +6,8 @@ from hiring_assistant.services.candidate_screening import (
 )
 
 
-def test_map_shortlist_maybe_to_screening():
-    assert map_screening_decision_to_pipeline_status("SHORTLIST") == "Screening"
+def test_map_shortlist_to_interview_maybe_to_screening():
+    assert map_screening_decision_to_pipeline_status("SHORTLIST") == "Interview"
     assert map_screening_decision_to_pipeline_status("maybe") == "Screening"
 
 
@@ -21,7 +21,7 @@ def test_map_unknown():
 
 
 def test_map_strips_whitespace():
-    assert map_screening_decision_to_pipeline_status("  SHORTLIST  ") == "Screening"
+    assert map_screening_decision_to_pipeline_status("  SHORTLIST  ") == "Interview"
 
 
 def test_skip_late_stage():

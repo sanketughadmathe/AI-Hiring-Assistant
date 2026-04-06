@@ -24,7 +24,10 @@ from hiring_assistant.tools.job_tools import (
 )
 from hiring_assistant.services.jd_polish import JdPolishOutput, polish_jd
 from hiring_assistant.services.resume_embeddings import reindex_candidate_resume
-from hiring_assistant.services.candidate_screening import rank_screenings_for_job
+from hiring_assistant.services.candidate_screening import (
+    rank_screenings_for_job,
+    screen_candidate_apply_background,
+)
 from hiring_assistant.services.pdf_resume import extract_text_from_pdf_bytes
 from hiring_assistant.tools.candidate_tools import (
     ALLOWED_CANDIDATE_STATUSES,
@@ -32,6 +35,7 @@ from hiring_assistant.tools.candidate_tools import (
     get_candidate,
     get_candidate_record,
     get_pipeline,
+    get_pipeline_rows,
     insert_candidate_record,
     patch_candidate_record,
 )
@@ -400,6 +404,7 @@ async def api_overview():
             {"method": "DELETE", "path": "/candidates/{candidate_id}", "description": "Delete candidate (cascades comms/logs)"},
             {"method": "GET", "path": "/jobs/{job_id}/screening/rank", "description": "Screening shortlist JSON for a job"},
             {"method": "GET",  "path": "/pipeline",          "description": "View the hiring pipeline"},
+            {"method": "GET",  "path": "/pipeline/data",    "description": "Pipeline JSON with screening scores for UI"},
             {"method": "GET",  "path": "/candidate/{id}",    "description": "Get candidate details"},
         ]
     }
@@ -521,6 +526,16 @@ async def get_hiring_pipeline(job_id: Optional[str] = None):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@router.get("/pipeline/data")
+async def get_hiring_pipeline_data(job_id: Optional[str] = None):
+    """Structured pipeline rows for the web UI (includes screening score when available)."""
+    try:
+        candidates = await get_pipeline_rows(job_id)
+        return {"candidates": candidates}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @router.get("/jobs")
 async def get_all_jobs(status: Optional[str] = None):
     """
@@ -629,7 +644,10 @@ async def patch_job(job_id: UUID, body: PatchJobRequest):
 
 
 @router.post("/candidates", response_model=CreateCandidateResponse)
-async def create_candidate(req: CreateCandidateRequest):
+async def create_candidate(
+    req: CreateCandidateRequest,
+    background_tasks: BackgroundTasks,
+):
     """Create a candidate with email domain and phone validation."""
     name_clean = req.name.strip()
     if not name_clean:
@@ -661,6 +679,12 @@ async def create_candidate(req: CreateCandidateRequest):
         raise HTTPException(
             status_code=409, detail="A candidate with this email already exists."
         ) from None
+
+    background_tasks.add_task(
+        screen_candidate_apply_background,
+        str(cid),
+        str(req.job_id),
+    )
 
     return CreateCandidateResponse(
         message=f"Successfully added candidate '{name_clean}'.",
@@ -771,6 +795,14 @@ async def post_candidate_resume_pdf(
         raise HTTPException(status_code=404, detail="Candidate not found.")
 
     background_tasks.add_task(reindex_candidate_resume, str(candidate_id))
+    jid = rec.get("job_id")
+    if jid:
+        background_tasks.add_task(
+            screen_candidate_apply_background,
+            str(candidate_id),
+            str(jid),
+            force_refresh=True,
+        )
     return UploadResumePdfResponse(
         message="Resume text extracted from PDF and saved. Vector reindex queued.",
         extracted_chars=len(text),
@@ -809,6 +841,14 @@ async def patch_candidate_endpoint(
         raise HTTPException(status_code=404, detail="Candidate not found.")
     if "resume_text" in payload:
         background_tasks.add_task(reindex_candidate_resume, str(candidate_id))
+        jid = rec.get("job_id")
+        if jid:
+            background_tasks.add_task(
+                screen_candidate_apply_background,
+                str(candidate_id),
+                str(jid),
+                force_refresh=True,
+            )
     return CandidateDetailResponse(**rec)
 
 
