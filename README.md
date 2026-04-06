@@ -81,10 +81,23 @@ uvicorn hiring_assistant.main:app --reload --host 0.0.0.0 --port 8080
 
 ### Run with Docker
 
+Compose publishes Postgres on **host port 5432** (see `docker-compose.yml`). Stop any other Postgres (or service) already bound to 5432 before `docker compose up`. From another container, use `host.docker.internal:5432`.
+
 ```bash
 docker compose up -d
-docker run --rm -p 8000:8080 -e DATABASE_URL="postgresql://postgres:postgres@host.docker.internal:5432/hiring_assistant" -e GOOGLE_API_KEY="$(grep GOOGLE_API_KEY .env | cut -d= -f2)" hiring-assistant:latest
+# Apply 002 (+ 003 if needed) if the volume was created before those files existed:
+#   ./scripts/apply_screening_migration.sh
+# Load sample jobs/candidates (optional):
+#   DATABASE_URL=postgresql://postgres:postgres@localhost:5432/hiring_assistant PYTHONPATH=src uv run python -m hiring_assistant.db.seed
+docker run --rm -p 8000:8080 \
+  -e DATABASE_URL="postgresql://postgres:postgres@host.docker.internal:5432/hiring_assistant" \
+  -e GOOGLE_API_KEY="$(grep GOOGLE_API_KEY .env | cut -d= -f2)" \
+  hiring-assistant:latest
 ```
+
+**Data on an old Compose port (5433):** the Docker volume keeps your data when you only change the published port. After switching to 5432, point `DATABASE_URL` at `localhost:5432` (or `host.docker.internal:5432` from a container). To copy from a *different* Postgres into Compose, use `pg_dump` / `psql` (or `pg_restore`) between the two URLs.
+
+Alternatively, attach the API container to Compose’s network and use `postgres:5432` as the host (see `docker network connect` / `--network` examples in `docker compose` docs).
 
 ### API Endpoints
 

@@ -25,6 +25,10 @@ Usage:
 import asyncpg
 
 from hiring_assistant.config import settings
+from hiring_assistant.db.ensure_schema import (
+    ensure_pgvector_resume_schema,
+    ensure_resume_screening_schema,
+)
 
 # Module-level pool — initialised once, reused across the app
 _pool: asyncpg.Pool | None = None
@@ -45,6 +49,9 @@ async def get_db_pool(min_size: int = 2, max_size: int = 10) -> asyncpg.Pool:
             min_size=min_size,
             max_size=max_size,
         )
+        async with _pool.acquire() as conn:
+            await ensure_resume_screening_schema(conn)
+            await ensure_pgvector_resume_schema(conn)
     return _pool
 
 

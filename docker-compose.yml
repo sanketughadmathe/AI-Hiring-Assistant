@@ -6,9 +6,9 @@ services:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: hiring_assistant
-    # Host 5433 avoids clash with a local Postgres install on 5432 (common on macOS).
+    # Host 5432 — stop any other Postgres on this port before `docker compose up`.
     ports:
-      - "5433:5432"
+      - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./src/hiring_assistant/db/migrations:/docker-entrypoint-initdb.d:ro

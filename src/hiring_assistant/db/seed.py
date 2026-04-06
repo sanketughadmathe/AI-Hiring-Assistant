@@ -166,7 +166,9 @@ async def seed():
         # --- Summary ---
         job_count = await conn.fetchval("SELECT COUNT(*) FROM jobs")
         candidate_count = await conn.fetchval("SELECT COUNT(*) FROM candidates")
-        logger.info(f"\n🎉 Seed complete: {job_count} jobs, {candidate_count} candidates")
+        logger.info(
+            f"\n🎉 Seed complete: {job_count} jobs, {candidate_count} candidates"
+        )
 
 
 async def main():
