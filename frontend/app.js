@@ -146,6 +146,7 @@ document.addEventListener("DOMContentLoaded", () => {
     setupJdBuilder();
     setupJobJdDialog();
     setupCandidateDetailDialog();
+    setupAnalyticsDashboard();
 
     // Global click-to-copy disabled in favor of inline onclick attributes
 });
@@ -195,6 +196,7 @@ function setActiveView(view) {
         loadJobs();
     }
     if (view === "pipeline") loadPipeline();
+    if (view === "analytics") onEnterAnalyticsView();
     if (view === "add-candidate") loadAddCandidateForm();
     if (view === "jd-builder") onEnterJdBuilder();
 }
@@ -234,6 +236,7 @@ function refreshCurrentView() {
         }
     }
     else if (active.id === "view-pipeline") loadPipeline();
+    else if (active.id === "view-analytics") loadAnalyticsDashboard();
     else if (active.id === "view-add-candidate") loadAddCandidateForm();
 }
 
@@ -278,6 +281,52 @@ function setupQuickPanel() {
             fn: () => window.open(`${API_BASE}/docs`, "_blank", "noopener,noreferrer"),
         },
     ]);
+
+    setupQuickPanelToggle();
+}
+
+const QUICK_PANEL_STORAGE_KEY = "hireai-quick-panel-collapsed";
+
+function setupQuickPanelToggle() {
+    const workspace = document.querySelector(".workspace");
+    const btn = document.getElementById("quick-panel-toggle");
+    if (!workspace || !btn) return;
+
+    const applyCollapsed = (collapsed) => {
+        workspace.classList.toggle("quick-panel-collapsed", collapsed);
+        btn.classList.toggle("is-collapsed", collapsed);
+        btn.setAttribute("aria-expanded", String(!collapsed));
+        btn.title = collapsed
+            ? "Show quick actions panel"
+            : "Hide quick actions panel for more space";
+    };
+
+    try {
+        if (localStorage.getItem(QUICK_PANEL_STORAGE_KEY) === "1") {
+            applyCollapsed(true);
+        }
+    } catch {
+        /* ignore */
+    }
+
+    btn.addEventListener("click", () => {
+        const collapsed = !workspace.classList.contains("quick-panel-collapsed");
+        applyCollapsed(collapsed);
+        try {
+            localStorage.setItem(QUICK_PANEL_STORAGE_KEY, collapsed ? "1" : "0");
+        } catch {
+            /* ignore */
+        }
+        window.setTimeout(() => {
+            try {
+                if (typeof analyticsDonutChart !== "undefined" && analyticsDonutChart) {
+                    analyticsDonutChart.resize();
+                }
+            } catch {
+                /* ignore */
+            }
+        }, 240);
+    });
 }
 
 // =============================================================================
@@ -833,6 +882,7 @@ function onEnterJdBuilder() {
 
 async function jdPolishWithAi() {
     jdFeedback("");
+    clearJdBiasBanner();
     const title = document.getElementById("jd-title")?.value.trim() || "";
     if (!title) {
         jdFeedback("Enter a job title first.", "error");
@@ -888,6 +938,48 @@ async function jdPolishWithAi() {
     }
 }
 
+function clearJdBiasBanner() {
+    const b = document.getElementById("jd-bias-banner");
+    if (!b) return;
+    b.classList.add("is-hidden");
+    b.innerHTML = "";
+}
+
+function renderJdBiasBannerFromSaveResponse(data) {
+    const b = document.getElementById("jd-bias-banner");
+    if (!b) return;
+    if (!data || !data.bias_detected) {
+        clearJdBiasBanner();
+        return;
+    }
+    const score = data.bias_score != null ? Number(data.bias_score) : 0;
+    const summary = data.bias_summary != null ? String(data.bias_summary) : "";
+    const flags = Array.isArray(data.bias_flags) ? data.bias_flags : [];
+    let listHtml = "";
+    flags.forEach((f) => {
+        const phrase = f && f.phrase != null ? String(f.phrase) : "";
+        const cat = f && f.category != null ? String(f.category) : "";
+        const reason = f && f.reason != null ? String(f.reason) : "";
+        const sug = f && f.suggestion != null ? String(f.suggestion) : "";
+        if (!phrase && !reason) return;
+        listHtml += `<li class="jd-bias-flag-item">
+            <span class="jd-bias-flag-phrase">${escapeHtml(phrase)}</span>
+            <span class="jd-bias-flag-meta">${escapeHtml(cat)}</span>
+            <p class="jd-bias-flag-reason">${escapeHtml(reason)}</p>
+            <p class="jd-bias-flag-suggestion"><strong>Suggestion:</strong> ${escapeHtml(sug)}</p>
+        </li>`;
+    });
+    b.classList.remove("is-hidden");
+    b.innerHTML = `
+        <div class="jd-bias-banner-inner">
+            <div class="jd-bias-banner-title">Inclusive language check — score ${escapeHtml(String(score))}/100</div>
+            <p class="jd-bias-banner-summary">${escapeHtml(summary)}</p>
+            <p class="jd-bias-banner-note">You can still edit and save; this is guidance only.</p>
+            ${listHtml ? `<ul class="jd-bias-flag-list">${listHtml}</ul>` : ""}
+        </div>
+    `;
+}
+
 function resetJdBuilderForm() {
     const titleEl = document.getElementById("jd-title");
     if (titleEl) titleEl.value = "";
@@ -912,6 +1004,7 @@ function resetJdBuilderForm() {
 
 async function jdSaveJob() {
     jdFeedback("");
+    clearJdBiasBanner();
     const title = document.getElementById("jd-title")?.value.trim() || "";
     if (!title) {
         jdFeedback("Enter a job title first.", "error");
@@ -940,6 +1033,7 @@ async function jdSaveJob() {
             jdFeedback(formatApiDetail(data.detail) || "Save failed", "error");
             return;
         }
+        renderJdBiasBannerFromSaveResponse(data);
         jdFeedback(
             `${data.message} Job ID: ${data.job_id}. Open the Jobs tab to manage status.`,
             "success"
@@ -1090,6 +1184,7 @@ async function loadJobApplicants(jobId) {
                     <th>Candidate</th>
                     <th>Status</th>
                     <th class="pipeline-score-col">Screening</th>
+                    <th class="pipeline-duration-col">Screen time</th>
                     <th>ID</th>
                     <th>Actions</th>
                 </tr>
@@ -1104,14 +1199,17 @@ async function loadJobApplicants(jobId) {
             const statusClass = status.toLowerCase().replace(/\s+/g, "");
             const scoreCell = formatPipelineScreeningCell(
                 c.screening_score,
-                c.screening_decision
+                c.screening_decision,
+                cid
             );
+            const durLabel = formatScreeningDurationMs(c.screening_duration_ms);
             html += `
                 <tr class="pipeline-candidate-row job-applicants-row" data-candidate-id="${escapeHtml(cid)}">
                     <td class="job-applicants-rank-cell">${escapeHtml(rankDisplay)}</td>
                     <td><strong>${escapeHtml(name)}</strong></td>
                     <td><span class="status-pill ${statusClass}">${escapeHtml(status)}</span></td>
                     <td class="pipeline-score-cell">${scoreCell}</td>
+                    <td class="pipeline-duration-cell" title="Last full screening run (wall clock)">${escapeHtml(durLabel)}</td>
                     <td class="candidate-id-cell" title="${escapeHtml(cid)}" data-copy-id="${escapeHtml(cid)}">${escapeHtml(cid.slice(0, 8))}…</td>
                     <td class="pipeline-actions-cell">
                         <button type="button" class="btn btn-danger pipeline-delete-btn" data-delete-candidate="${escapeHtml(cid)}">Delete</button>
@@ -1126,6 +1224,13 @@ async function loadJobApplicants(jobId) {
         const table = container.querySelector(".job-applicants-table");
         if (table) {
             table.addEventListener("click", (e) => {
+                const explainBtn = e.target.closest(".pipeline-explain-btn");
+                if (explainBtn) {
+                    e.stopPropagation();
+                    const explainId = explainBtn.getAttribute("data-explain-candidate");
+                    if (explainId) openCandidateDetail(explainId);
+                    return;
+                }
                 const delBtn = e.target.closest("[data-delete-candidate]");
                 if (delBtn) {
                     const candidateId = delBtn.getAttribute("data-delete-candidate");
@@ -1265,6 +1370,142 @@ function setCandidateDetailFeedback(text, kind) {
     if (kind === "success") el.classList.add("success");
 }
 
+function screeningComponentPctDisplay(v) {
+    const n = Number(v);
+    if (Number.isNaN(n)) return "—";
+    const pct = Math.round(Math.min(1, Math.max(0, n)) * 1000) / 10;
+    return `${pct % 1 === 0 ? Math.round(pct) : pct.toFixed(1)}%`;
+}
+
+function renderCandidateScreeningPanel(c) {
+    const emptyEl = document.getElementById("candidate-detail-screening-empty");
+    const bodyEl = document.getElementById("candidate-detail-screening-body");
+    if (!emptyEl || !bodyEl) return;
+
+    const jobId = c.job_id != null && String(c.job_id).trim() !== "" ? String(c.job_id).trim() : null;
+    const s = c.screening;
+
+    if (!jobId) {
+        emptyEl.textContent =
+            "Link this candidate to a job to see role-specific screening and score breakdown.";
+        emptyEl.classList.remove("is-hidden");
+        bodyEl.classList.add("is-hidden");
+        return;
+    }
+
+    if (!s || typeof s !== "object") {
+        emptyEl.textContent =
+            "Not screened for this role yet. Screening usually runs after apply or resume upload.";
+        emptyEl.classList.remove("is-hidden");
+        bodyEl.classList.add("is-hidden");
+        return;
+    }
+
+    emptyEl.classList.add("is-hidden");
+    bodyEl.classList.remove("is-hidden");
+
+    const scoreEl = document.getElementById("candidate-detail-screening-score");
+    if (scoreEl) {
+        const sc = s.score;
+        scoreEl.textContent =
+            sc != null && !Number.isNaN(Number(sc)) ? Number(sc).toFixed(1) : "—";
+    }
+
+    const decEl = document.getElementById("candidate-detail-screening-decision");
+    if (decEl) {
+        const dec = s.decision != null ? String(s.decision).trim() : "";
+        decEl.textContent = dec || "—";
+        const cls = analyticsDecisionClass(dec);
+        decEl.className = "analytics-decision-pill " + cls;
+    }
+
+    const updEl = document.getElementById("candidate-detail-screening-updated");
+    if (updEl) {
+        const u = s.updated_at;
+        updEl.textContent = u ? `Updated ${u}` : "";
+    }
+
+    const breakdown = document.getElementById("candidate-detail-screening-breakdown");
+    if (breakdown) {
+        const rows = [
+            { label: "Skills match", key: "skill_match" },
+            { label: "Experience / seniority fit", key: "experience_match" },
+            { label: "Project relevance", key: "project_match" },
+            { label: "Resume–role alignment (semantic)", key: "semantic_match" },
+        ];
+        breakdown.innerHTML = rows
+            .map(({ label, key }) => {
+                const raw = s[key];
+                const n = raw != null && !Number.isNaN(Number(raw)) ? Number(raw) : NaN;
+                const pctStr = screeningComponentPctDisplay(raw);
+                const w = Number.isNaN(n) ? 0 : Math.min(100, Math.max(0, n * 100));
+                return `<li class="screening-breakdown-item">
+                    <span class="screening-breakdown-label">${escapeHtml(label)}</span>
+                    <span class="screening-breakdown-pct">${escapeHtml(pctStr)}</span>
+                    <div class="screening-breakdown-track"><div class="screening-breakdown-fill" style="width:${w}%"></div></div>
+                </li>`;
+            })
+            .join("");
+    }
+
+    const wEl = document.getElementById("candidate-detail-screening-weights");
+    if (wEl) {
+        const w = s.score_weights;
+        if (w && typeof w === "object") {
+            const parts = [
+                `skills ${screeningComponentPctDisplay(w.skill_match)}`,
+                `experience ${screeningComponentPctDisplay(w.experience_match)}`,
+                `projects ${screeningComponentPctDisplay(w.project_match)}`,
+                `resume alignment ${screeningComponentPctDisplay(w.semantic_match)}`,
+            ];
+            wEl.textContent = `Combined score uses these weights: ${parts.join(", ")}.`;
+        } else {
+            wEl.textContent = "";
+        }
+    }
+
+    const reasonEl = document.getElementById("candidate-detail-screening-reasoning");
+    if (reasonEl) {
+        const t = s.reasoning != null ? String(s.reasoning).trim() : "";
+        reasonEl.textContent = t || "No narrative summary stored for this screening.";
+    }
+
+    function fillChips(wrapId, listId, items, chipClass) {
+        const wrap = document.getElementById(wrapId);
+        const list = document.getElementById(listId);
+        if (!wrap || !list) return;
+        const arr = Array.isArray(items) ? items.map((x) => String(x).trim()).filter(Boolean) : [];
+        if (!arr.length) {
+            wrap.classList.add("is-hidden");
+            list.innerHTML = "";
+            return;
+        }
+        wrap.classList.remove("is-hidden");
+        list.innerHTML = arr
+            .map((x) => `<span class="screening-chip ${chipClass}">${escapeHtml(x)}</span>`)
+            .join("");
+    }
+
+    fillChips(
+        "candidate-detail-screening-strengths-wrap",
+        "candidate-detail-screening-strengths",
+        s.strengths,
+        ""
+    );
+    fillChips(
+        "candidate-detail-screening-gaps-wrap",
+        "candidate-detail-screening-gaps",
+        s.missing_skills,
+        ""
+    );
+    fillChips(
+        "candidate-detail-screening-risks-wrap",
+        "candidate-detail-screening-risks",
+        s.risk_flags,
+        "risk"
+    );
+}
+
 function applyCandidateDetailToForm(c) {
     document.getElementById("candidate-detail-title").textContent = c.name || "Candidate";
     const pill = document.getElementById("candidate-detail-status-pill");
@@ -1292,6 +1533,10 @@ function applyCandidateDetailToForm(c) {
     }
     const pdfInput = document.getElementById("candidate-detail-resume-pdf");
     if (pdfInput) pdfInput.value = "";
+    const durEl = document.getElementById("candidate-detail-screening-duration");
+    if (durEl) {
+        durEl.textContent = formatScreeningDurationMs(c.screening_duration_ms);
+    }
     document.getElementById("candidate-detail-interview-flag").textContent = c.interview_scheduled
         ? "Yes"
         : "No";
@@ -1301,6 +1546,7 @@ function applyCandidateDetailToForm(c) {
             ? c.interview_datetime
             : "Not set";
     }
+    renderCandidateScreeningPanel(c);
 }
 
 async function openCandidateDetail(candidateId) {
@@ -1308,12 +1554,20 @@ async function openCandidateDetail(candidateId) {
     if (!dlg) return;
     candidateDetailCurrentId = candidateId;
     setCandidateDetailFeedback("Loading…", null);
+    const emptyScr = document.getElementById("candidate-detail-screening-empty");
+    const bodyScr = document.getElementById("candidate-detail-screening-body");
+    if (emptyScr) {
+        emptyScr.textContent = "Loading screening…";
+        emptyScr.classList.remove("is-hidden");
+    }
+    if (bodyScr) bodyScr.classList.add("is-hidden");
     dlg.showModal();
     try {
         const res = await fetch(`${API_BASE}/candidates/${candidateId}`);
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
             setCandidateDetailFeedback(formatApiDetail(data.detail) || "Could not load candidate", "error");
+            if (emptyScr) emptyScr.classList.add("is-hidden");
             return;
         }
         setCandidateDetailFeedback("", null);
@@ -1321,6 +1575,7 @@ async function openCandidateDetail(candidateId) {
         await populateCandidateJobSelect(data.job_id || "");
     } catch (err) {
         setCandidateDetailFeedback(err.message || "Could not load candidate", "error");
+        if (emptyScr) emptyScr.classList.add("is-hidden");
     }
 }
 
@@ -1566,7 +1821,7 @@ async function deletePipelineCandidate(candidateId, afterDelete) {
     }
 }
 
-function formatPipelineScreeningCell(score, decision) {
+function formatPipelineScreeningCell(score, decision, candidateId) {
     if (score == null || Number.isNaN(Number(score))) {
         return '<span class="pipeline-score-empty">—</span>';
     }
@@ -1575,7 +1830,24 @@ function formatPipelineScreeningCell(score, decision) {
     const decHtml = dec
         ? `<span class="pipeline-decision-hint" title="Screening decision">${escapeHtml(dec)}</span>`
         : "";
-    return `<span class="pipeline-score-value">${n.toFixed(1)}</span>${decHtml ? " " + decHtml : ""}`;
+    const cid = candidateId != null ? String(candidateId).trim() : "";
+    const explain =
+        cid !== ""
+            ? `<span class="pipeline-explain-wrap"><button type="button" class="btn-text-link pipeline-explain-btn" data-explain-candidate="${escapeHtml(cid)}" title="Open score breakdown">Explain</button></span>`
+            : "";
+    return `<div class="pipeline-score-stack"><span class="pipeline-score-line"><span class="pipeline-score-value">${n.toFixed(1)}</span>${decHtml ? " " + decHtml : ""}</span>${explain}</div>`;
+}
+
+/** Wall-clock ms for last full screening run; null/undefined shows em dash. */
+function formatScreeningDurationMs(ms) {
+    if (ms == null || Number.isNaN(Number(ms))) {
+        return "—";
+    }
+    const n = Number(ms);
+    if (n < 1000) {
+        return `${Math.round(n)} ms`;
+    }
+    return `${(n / 1000).toFixed(1)} s`;
 }
 
 async function loadPipeline() {
@@ -1600,6 +1872,7 @@ async function loadPipeline() {
                     <th>Status</th>
                     <th>Role</th>
                     <th class="pipeline-score-col">Screening</th>
+                    <th class="pipeline-duration-col">Screen time</th>
                     <th>ID</th>
                     <th>Actions</th>
                 </tr>
@@ -1614,13 +1887,15 @@ async function loadPipeline() {
             const cid = c.candidate_id != null ? String(c.candidate_id).trim() : "";
             if (!cid) return;
             const statusClass = status.toLowerCase().replace(/\s+/g, "");
-            const scoreCell = formatPipelineScreeningCell(c.screening_score, c.screening_decision);
+            const scoreCell = formatPipelineScreeningCell(c.screening_score, c.screening_decision, cid);
+            const durLabel = formatScreeningDurationMs(c.screening_duration_ms);
             html += `
                 <tr class="pipeline-candidate-row" data-candidate-id="${escapeHtml(cid)}">
                     <td><strong>${escapeHtml(name)}</strong></td>
                     <td><span class="status-pill ${statusClass}">${escapeHtml(status)}</span></td>
                     <td>${escapeHtml(role)}</td>
                     <td class="pipeline-score-cell">${scoreCell}</td>
+                    <td class="pipeline-duration-cell" title="Last full screening run (wall clock)">${escapeHtml(durLabel)}</td>
                     <td class="candidate-id-cell" title="${escapeHtml(cid)}" data-copy-id="${escapeHtml(cid)}">${escapeHtml(cid.slice(0, 8))}…</td>
                     <td class="pipeline-actions-cell">
                         <button type="button" class="btn btn-danger pipeline-delete-btn" data-delete-candidate="${escapeHtml(cid)}">Delete</button>
@@ -1635,6 +1910,13 @@ async function loadPipeline() {
         const table = container.querySelector(".pipeline-table");
         if (table) {
             table.addEventListener("click", (e) => {
+                const explainBtn = e.target.closest(".pipeline-explain-btn");
+                if (explainBtn) {
+                    e.stopPropagation();
+                    const explainId = explainBtn.getAttribute("data-explain-candidate");
+                    if (explainId) openCandidateDetail(explainId);
+                    return;
+                }
                 const delBtn = e.target.closest("[data-delete-candidate]");
                 if (delBtn) {
                     const candidateId = delBtn.getAttribute("data-delete-candidate");
@@ -1664,5 +1946,390 @@ async function loadPipeline() {
 
     } catch (err) {
         container.innerHTML = `<div class="empty-state">⚠️ Failed to load pipeline: ${err.message}</div>`;
+    }
+}
+
+// =============================================================================
+// Analytics dashboard
+// =============================================================================
+
+let analyticsDonutChart = null;
+
+const ANALYTICS_PIPELINE_ORDER = [
+    "Applied",
+    "Screening",
+    "Interview",
+    "Offer",
+    "Hired",
+    "Rejected",
+];
+
+const ANALYTICS_CHART_COLORS = {
+    Applied: "#4f7ef7",
+    Screening: "#c9a227",
+    Interview: "#34a853",
+    Offer: "#a855f7",
+    Hired: "#22c55e",
+    Rejected: "#e5484d",
+};
+
+function analyticsChartTextColor() {
+    const v = getComputedStyle(document.documentElement).getPropertyValue("--text-primary").trim();
+    return v || "#fafafa";
+}
+
+function analyticsChartMutedColor() {
+    const v = getComputedStyle(document.documentElement).getPropertyValue("--text-muted").trim();
+    return v || "#71717a";
+}
+
+function analyticsDecisionClass(decision) {
+    if (!decision) return "none";
+    const u = String(decision).trim().toUpperCase();
+    if (u === "SHORTLIST") return "shortlist";
+    if (u === "MAYBE") return "maybe";
+    if (u === "REJECT") return "reject";
+    return "none";
+}
+
+function analyticsSubscoreBars(c) {
+    const parts = [
+        { key: "skill_match", tip: "Skill match" },
+        { key: "experience_match", tip: "Experience" },
+        { key: "project_match", tip: "Projects" },
+        { key: "semantic_match", tip: "Semantic" },
+    ];
+    let html = '<div class="analytics-subbars">';
+    parts.forEach(({ key, tip }) => {
+        const raw = c[key];
+        const n = raw != null && !Number.isNaN(Number(raw)) ? Number(raw) : 0;
+        const pct = Math.min(100, Math.max(0, n * 100));
+        html += `<div class="analytics-subbar" title="${escapeHtml(tip)}: ${(n * 100).toFixed(0)}%"><span style="width:${pct}%"></span></div>`;
+    });
+    html += "</div>";
+    return html;
+}
+
+function setupAnalyticsDashboard() {
+    document.getElementById("btn-refresh-analytics")?.addEventListener("click", () => loadAnalyticsDashboard());
+    document.getElementById("dashboard-job-filter")?.addEventListener("change", () => loadAnalyticsDashboard());
+    document.querySelector(".analytics-table-card")?.addEventListener("click", (e) => {
+        const toggle = e.target.closest(".analytics-reason-toggle");
+        if (toggle) {
+            e.stopPropagation();
+            const rid = toggle.getAttribute("data-reason-id");
+            const block = rid ? document.getElementById(`analytics-reason-${rid}`) : null;
+            if (block) {
+                const collapsed = block.classList.toggle("is-collapsed");
+                toggle.textContent = collapsed ? "Show more" : "Show less";
+            }
+            return;
+        }
+        const row = e.target.closest("tr.analytics-cand-row[data-candidate-id]");
+        if (row) {
+            const cid = row.getAttribute("data-candidate-id");
+            if (cid) openCandidateDetail(cid);
+        }
+    });
+}
+
+async function onEnterAnalyticsView() {
+    await populateDashboardJobSelect();
+    await loadAnalyticsDashboard();
+}
+
+async function populateDashboardJobSelect() {
+    const sel = document.getElementById("dashboard-job-filter");
+    if (!sel) return;
+    const prev = sel.value || "all";
+    try {
+        const res = await fetch(`${API_BASE}/jobs/data`);
+        const data = await res.json().catch(() => ({}));
+        const jobs = Array.isArray(data.jobs) ? data.jobs : [];
+        sel.innerHTML = '<option value="all">All jobs</option>';
+        jobs.forEach((j) => {
+            const id = j.job_id != null ? String(j.job_id) : "";
+            if (!id) return;
+            const opt = document.createElement("option");
+            opt.value = id;
+            opt.textContent = j.title || id.slice(0, 8);
+            sel.appendChild(opt);
+        });
+        const still = Array.from(sel.options).some((o) => o.value === prev);
+        sel.value = still ? prev : "all";
+    } catch {
+        sel.innerHTML = '<option value="all">All jobs</option>';
+        sel.value = "all";
+    }
+}
+
+function renderAnalyticsMetrics(data) {
+    const el = document.getElementById("analytics-metrics");
+    if (!el) return;
+    const m = data.metrics || {};
+    const manual = Number(data.manual_hours_per_candidate) || 0;
+    const total = m.total_applicants ?? 0;
+    const screened = m.screened_count ?? 0;
+    const avgMs = m.avg_screening_ms;
+    const rejPct = m.screening_reject_pct;
+
+    const screenedPct =
+        total > 0 ? ((100 * screened) / total).toFixed(0) : "0";
+
+    let avgSub =
+        "Run screenings to collect timings (requires DB migration 004 on the server).";
+    if (avgMs != null) {
+        avgSub = `AI avg ${formatScreeningDurationMs(avgMs)} vs ~${manual}h manual review per candidate (server setting).`;
+    }
+
+    let rejSub = "Among candidates with a screening row for this scope.";
+    if (rejPct == null) {
+        rejSub = "No screening rows yet for this filter.";
+    }
+
+    const avgBias = m.avg_jd_bias_score;
+    let biasSub =
+        "Average of stored JD bias scores (0–100; lower is more neutral). Run migration 006 if missing.";
+    if (avgBias == null) {
+        biasSub = "No bias scores yet for this scope (save jobs after migration 006).";
+    }
+
+    el.innerHTML = `
+        <div class="analytics-metric-card">
+            <div class="analytics-metric-value">${escapeHtml(String(total))}</div>
+            <div class="analytics-metric-label">Total applicants</div>
+            <div class="analytics-metric-sub">Assigned to ${data.job_id === "all" ? "any role" : "this role"}.</div>
+        </div>
+        <div class="analytics-metric-card">
+            <div class="analytics-metric-value">${escapeHtml(String(screened))}</div>
+            <div class="analytics-metric-label">Screened</div>
+            <div class="analytics-metric-sub">${escapeHtml(screenedPct)}% of applicants have a screening result.</div>
+        </div>
+        <div class="analytics-metric-card">
+            <div class="analytics-metric-value">${
+                avgMs != null ? escapeHtml(formatScreeningDurationMs(avgMs)) : "—"
+            }</div>
+            <div class="analytics-metric-label">Avg screening time</div>
+            <div class="analytics-metric-sub">${escapeHtml(avgSub)}</div>
+        </div>
+        <div class="analytics-metric-card">
+            <div class="analytics-metric-value">${
+                rejPct != null ? escapeHtml(`${rejPct}%`) : "—"
+            }</div>
+            <div class="analytics-metric-label">Screening reject rate</div>
+            <div class="analytics-metric-sub">${escapeHtml(rejSub)}</div>
+        </div>
+        <div class="analytics-metric-card">
+            <div class="analytics-metric-value">${
+                avgBias != null ? escapeHtml(String(avgBias)) : "—"
+            }</div>
+            <div class="analytics-metric-label">Avg JD bias score</div>
+            <div class="analytics-metric-sub">${escapeHtml(biasSub)}</div>
+        </div>
+    `;
+}
+
+function renderAnalyticsDonut(pipelineCounts) {
+    const canvas = document.getElementById("analytics-donut");
+    if (!canvas || typeof Chart === "undefined") return;
+
+    if (analyticsDonutChart) {
+        analyticsDonutChart.destroy();
+        analyticsDonutChart = null;
+    }
+
+    const labels = [];
+    const values = [];
+    const colors = [];
+    ANALYTICS_PIPELINE_ORDER.forEach((st) => {
+        const n = pipelineCounts && typeof pipelineCounts[st] === "number" ? pipelineCounts[st] : 0;
+        if (n > 0) {
+            labels.push(st);
+            values.push(n);
+            colors.push(ANALYTICS_CHART_COLORS[st] || "#888");
+        }
+    });
+
+    const fg = analyticsChartTextColor();
+    const muted = analyticsChartMutedColor();
+
+    if (labels.length === 0) {
+        analyticsDonutChart = new Chart(canvas.getContext("2d"), {
+            type: "doughnut",
+            data: { labels: ["No data"], datasets: [{ data: [1], backgroundColor: [muted] }] },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { display: false },
+                    tooltip: { enabled: false },
+                },
+            },
+        });
+        return;
+    }
+
+    analyticsDonutChart = new Chart(canvas.getContext("2d"), {
+        type: "doughnut",
+        data: {
+            labels,
+            datasets: [
+                {
+                    data: values,
+                    backgroundColor: colors,
+                    borderWidth: 2,
+                    borderColor: getComputedStyle(document.documentElement)
+                        .getPropertyValue("--bg-card")
+                        .trim() || "#18181b",
+                },
+            ],
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: {
+                    position: "bottom",
+                    labels: { color: fg, boxWidth: 12, font: { size: 11 } },
+                },
+            },
+        },
+    });
+}
+
+function renderAnalyticsTable(candidates) {
+    const container = document.getElementById("analytics-table-container");
+    if (!container) return;
+
+    const list = Array.isArray(candidates) ? candidates : [];
+    if (!list.length) {
+        container.innerHTML =
+            '<div class="empty-state">No candidates in this filter. Add applicants or pick another job.</div>';
+        return;
+    }
+
+    let html = `
+        <table class="analytics-table">
+            <thead>
+                <tr>
+                    <th>Candidate</th>
+                    <th>Pipeline</th>
+                    <th>Screening</th>
+                    <th>Score</th>
+                    <th>Match mix</th>
+                    <th>Why</th>
+                </tr>
+            </thead>
+            <tbody>
+    `;
+
+    list.forEach((c, i) => {
+        const cid = c.candidate_id != null ? String(c.candidate_id).trim() : "";
+        if (!cid) return;
+        const name = c.name != null ? String(c.name) : "";
+        const status = c.status != null ? String(c.status) : "";
+        const statusClass = status.toLowerCase().replace(/\s+/g, "");
+        const dec = c.decision ? String(c.decision) : "";
+        const decClass = analyticsDecisionClass(dec);
+        const decLabel = dec || "Not screened yet";
+        const score =
+            c.score != null && !Number.isNaN(Number(c.score))
+                ? Number(c.score).toFixed(1)
+                : "—";
+        const reason = c.reasoning ? String(c.reasoning).trim() : "";
+        const reasonLong = reason.length > 160;
+        const reasonId = `r${i}`;
+        const reasonBlock = reason
+            ? `<div id="analytics-reason-${reasonId}" class="dashboard-reasoning ${
+                  reasonLong ? "is-collapsed" : ""
+              }">${escapeHtml(reason)}</div>${
+                  reasonLong
+                      ? `<button type="button" class="btn-text-link analytics-reason-toggle" data-reason-id="${escapeHtml(reasonId)}">Show more</button>`
+                      : ""
+              }`
+            : '<span class="pipeline-score-empty">—</span>';
+
+        html += `
+            <tr class="analytics-cand-row" data-candidate-id="${escapeHtml(cid)}">
+                <td><strong>${escapeHtml(name)}</strong></td>
+                <td><span class="status-pill ${statusClass}">${escapeHtml(status)}</span></td>
+                <td><span class="analytics-decision-pill ${decClass}">${escapeHtml(decLabel)}</span></td>
+                <td><span class="analytics-score-main">${escapeHtml(score)}</span></td>
+                <td>${analyticsSubscoreBars(c)}</td>
+                <td>${reasonBlock}</td>
+            </tr>
+        `;
+    });
+
+    html += "</tbody></table>";
+    container.innerHTML = html;
+}
+
+function renderAnalyticsInsights(data) {
+    const el = document.getElementById("analytics-insights");
+    if (!el) return;
+    const gaps = Array.isArray(data.top_skill_gaps) ? data.top_skill_gaps : [];
+    const hours = data.hours_saved_estimate != null ? Number(data.hours_saved_estimate) : 0;
+    const manual = Number(data.manual_hours_per_candidate) || 0;
+
+    let gapHtml = "<p class='analytics-metric-sub'>No rejected screening rows with missing_skills yet.</p>";
+    if (gaps.length) {
+        gapHtml =
+            "<ul class='analytics-insight-list'>" +
+            gaps
+                .map(
+                    (g) =>
+                        `<li><strong>${escapeHtml(g.skill)}</strong> — ${escapeHtml(String(g.count))}× in rejections</li>`
+                )
+                .join("") +
+            "</ul>";
+    }
+
+    el.innerHTML = `
+        <div class="analytics-insight-card">
+            <h4>Top skill gaps (rejected)</h4>
+            ${gapHtml}
+        </div>
+        <div class="analytics-insight-card">
+            <h4>Hours saved (estimate)</h4>
+            <div class="analytics-insight-metric">${escapeHtml(hours.toLocaleString())}h</div>
+            <p class="analytics-metric-sub">Assumes ${escapeHtml(String(manual))}h manual review per screened candidate vs AI-assisted screening. Adjust <code>DASHBOARD_MANUAL_HOURS_PER_CANDIDATE</code> on the server.</p>
+        </div>
+    `;
+}
+
+async function loadAnalyticsDashboard() {
+    const metricsEl = document.getElementById("analytics-metrics");
+    const tableEl = document.getElementById("analytics-table-container");
+    const insightsEl = document.getElementById("analytics-insights");
+    const sel = document.getElementById("dashboard-job-filter");
+
+    if (tableEl) {
+        tableEl.innerHTML = '<div class="loading-state">Loading analytics…</div>';
+    }
+
+    try {
+        const jid = sel && sel.value ? sel.value : "all";
+        const q = jid === "all" ? "job_id=all" : `job_id=${encodeURIComponent(jid)}`;
+        const res = await fetch(`${API_BASE}/analytics/dashboard?${q}`);
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            const msg = formatApiDetail(data.detail) || res.statusText;
+            if (tableEl) {
+                tableEl.innerHTML = `<div class="empty-state">⚠️ ${escapeHtml(msg)}</div>`;
+            }
+            return;
+        }
+
+        renderAnalyticsMetrics(data);
+        renderAnalyticsDonut(data.pipeline_status_counts || {});
+        renderAnalyticsTable(data.candidates || []);
+        renderAnalyticsInsights(data);
+    } catch (err) {
+        if (tableEl) {
+            tableEl.innerHTML = `<div class="empty-state">⚠️ ${escapeHtml(err.message)}</div>`;
+        }
+        if (metricsEl) metricsEl.innerHTML = "";
+        if (insightsEl) insightsEl.innerHTML = "";
     }
 }

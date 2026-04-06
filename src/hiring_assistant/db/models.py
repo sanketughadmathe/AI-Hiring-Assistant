@@ -14,11 +14,12 @@ from sqlalchemy import (
     Column,
     DateTime,
     ForeignKey,
+    SmallInteger,
     String,
     Text,
     text,
 )
-from sqlalchemy.dialects.postgresql import ARRAY, UUID
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, relationship
 
 
@@ -41,6 +42,11 @@ class Job(Base):
         default="open",
         server_default=text("'open'"),
     )
+    bias_score = Column(SmallInteger, nullable=False, default=0, server_default=text("0"))
+    bias_detected = Column(Boolean, nullable=False, default=False, server_default=text("FALSE"))
+    bias_flags = Column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    bias_summary = Column(Text)
+    bias_checked_at = Column(DateTime(timezone=True))
     created_at = Column(DateTime(timezone=True), server_default=text("NOW()"))
     updated_at = Column(DateTime(timezone=True), server_default=text("NOW()"))
 
@@ -65,7 +71,7 @@ class Candidate(Base):
 
     candidate_id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     name = Column(String(255), nullable=False)
-    email = Column(String(255), unique=True, nullable=False)
+    email = Column(String(255), nullable=False)
     phone = Column(String(20))
     job_id = Column(UUID(as_uuid=True), ForeignKey("jobs.job_id", ondelete="SET NULL"))
     status = Column(

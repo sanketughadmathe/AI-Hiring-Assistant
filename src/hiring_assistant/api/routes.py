@@ -24,6 +24,7 @@ from hiring_assistant.tools.job_tools import (
 )
 from hiring_assistant.services.jd_polish import JdPolishOutput, polish_jd
 from hiring_assistant.services.resume_embeddings import reindex_candidate_resume
+from hiring_assistant.services.analytics import fetch_analytics_dashboard
 from hiring_assistant.services.candidate_screening import (
     rank_screenings_for_job,
     screen_candidate_apply_background,
@@ -234,6 +235,32 @@ class DeleteCandidateResponse(BaseModel):
     message: str
 
 
+class ScreeningScoreWeights(BaseModel):
+    """Weights used in final score = 100 * sum(weight_i * component_i)."""
+
+    skill_match: float
+    experience_match: float
+    project_match: float
+    semantic_match: float
+
+
+class CandidateScreeningDetail(BaseModel):
+    """Screening row for the candidate's linked job (explainability)."""
+
+    score: float
+    decision: str
+    skill_match: float
+    experience_match: float
+    project_match: float
+    semantic_match: float
+    reasoning: str = ""
+    strengths: List[str] = Field(default_factory=list)
+    missing_skills: List[str] = Field(default_factory=list)
+    risk_flags: List[str] = Field(default_factory=list)
+    updated_at: Optional[str] = None
+    score_weights: ScreeningScoreWeights
+
+
 class CandidateDetailResponse(BaseModel):
     candidate_id: str
     name: str
@@ -248,6 +275,8 @@ class CandidateDetailResponse(BaseModel):
     resume_text: str = ""
     created_at: Optional[str] = None
     updated_at: Optional[str] = None
+    screening_duration_ms: Optional[int] = None
+    screening: Optional[CandidateScreeningDetail] = None
 
 
 class UploadResumePdfResponse(BaseModel):
@@ -315,9 +344,20 @@ class CreateJobRequest(BaseModel):
     requirements: List[str] = Field(default_factory=list)
 
 
+class JobBiasFlag(BaseModel):
+    phrase: str = ""
+    category: str = ""
+    reason: str = ""
+    suggestion: str = ""
+
+
 class CreateJobResponse(BaseModel):
     message: str
     job_id: str
+    bias_detected: bool = False
+    bias_score: int = 0
+    bias_flags: List[JobBiasFlag] = Field(default_factory=list)
+    bias_summary: str = ""
 
 
 class JobDetailResponse(BaseModel):
@@ -326,6 +366,11 @@ class JobDetailResponse(BaseModel):
     description: str
     requirements: List[str]
     status: str
+    bias_detected: bool = False
+    bias_score: int = 0
+    bias_flags: List[JobBiasFlag] = Field(default_factory=list)
+    bias_summary: str = ""
+    bias_checked_at: Optional[str] = None
 
 
 class DeleteJobResponse(BaseModel):
@@ -373,6 +418,42 @@ class JdPolishResponse(BaseModel):
     requirements: List[str]
 
 
+class AnalyticsMetrics(BaseModel):
+    total_applicants: int
+    screened_count: int
+    avg_screening_ms: Optional[float] = None
+    screening_reject_pct: Optional[float] = None
+    avg_jd_bias_score: Optional[float] = None
+
+
+class AnalyticsCandidateRow(BaseModel):
+    candidate_id: str
+    name: str
+    status: str
+    score: Optional[float] = None
+    decision: Optional[str] = None
+    reasoning: Optional[str] = None
+    skill_match: Optional[float] = None
+    experience_match: Optional[float] = None
+    project_match: Optional[float] = None
+    semantic_match: Optional[float] = None
+
+
+class AnalyticsSkillGap(BaseModel):
+    skill: str
+    count: int
+
+
+class AnalyticsDashboardResponse(BaseModel):
+    job_id: str
+    metrics: AnalyticsMetrics
+    manual_hours_per_candidate: float
+    hours_saved_estimate: float
+    pipeline_status_counts: Dict[str, int]
+    candidates: List[AnalyticsCandidateRow]
+    top_skill_gaps: List[AnalyticsSkillGap]
+
+
 # -----------------
 # Endpoints
 # -----------------
@@ -397,7 +478,11 @@ async def api_overview():
             {"method": "PATCH", "path": "/jobs/{job_id}",   "description": "Update job (e.g. status open/closed)"},
             {"method": "POST", "path": "/jd/polish",        "description": "AI-polish JD from spec + optional draft"},
             {"method": "POST", "path": "/candidates",       "description": "Create candidate (validated)"},
-            {"method": "GET", "path": "/candidates/{candidate_id}", "description": "Get candidate (JSON for UI)"},
+            {
+                "method": "GET",
+                "path": "/candidates/{candidate_id}",
+                "description": "Get candidate (JSON for UI; optional screening breakdown for linked job)",
+            },
             {"method": "PATCH", "path": "/candidates/{candidate_id}", "description": "Update candidate fields (resume_text triggers embedding reindex)"},
             {"method": "POST", "path": "/candidates/{candidate_id}/resume/reindex", "description": "Re-chunk and embed resume for vector search"},
             {"method": "POST", "path": "/candidates/{candidate_id}/resume/pdf", "description": "Upload local PDF; extract text to resume_text + reindex"},
@@ -405,6 +490,7 @@ async def api_overview():
             {"method": "GET", "path": "/jobs/{job_id}/screening/rank", "description": "Screening shortlist JSON for a job"},
             {"method": "GET",  "path": "/pipeline",          "description": "View the hiring pipeline"},
             {"method": "GET",  "path": "/pipeline/data",    "description": "Pipeline JSON with screening scores for UI"},
+            {"method": "GET",  "path": "/analytics/dashboard", "description": "Analytics metrics, donut data, candidates + reasoning"},
             {"method": "GET",  "path": "/candidate/{id}",    "description": "Get candidate details"},
         ]
     }
@@ -536,6 +622,39 @@ async def get_hiring_pipeline_data(job_id: Optional[str] = None):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@router.get("/analytics/dashboard", response_model=AnalyticsDashboardResponse)
+async def get_analytics_dashboard(job_id: Optional[str] = None):
+    """
+    Aggregated analytics for the dashboard UI (job filter or all assigned candidates).
+    Query: job_id=UUID or job_id=all or omit for all.
+    """
+    raw = (job_id or "").strip() or None
+    if raw and raw.lower() != "all":
+        try:
+            UUID(raw)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid job_id. Use a UUID or 'all'.")
+        rec = await get_job_record(raw)
+        if not rec:
+            raise HTTPException(status_code=404, detail="Job not found.")
+    try:
+        data = await fetch_analytics_dashboard(raw)
+        return AnalyticsDashboardResponse(
+            job_id=str(data["job_id"]),
+            metrics=AnalyticsMetrics(**data["metrics"]),
+            manual_hours_per_candidate=float(data["manual_hours_per_candidate"]),
+            hours_saved_estimate=float(data["hours_saved_estimate"]),
+            pipeline_status_counts=data["pipeline_status_counts"],
+            candidates=[AnalyticsCandidateRow(**c) for c in data["candidates"]],
+            top_skill_gaps=[AnalyticsSkillGap(**g) for g in data["top_skill_gaps"]],
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception("analytics dashboard failed")
+        raise HTTPException(status_code=500, detail=str(e)) from e
+
+
 @router.get("/jobs")
 async def get_all_jobs(status: Optional[str] = None):
     """
@@ -567,13 +686,19 @@ async def post_create_job(req: CreateJobRequest):
     desc = req.description if req.description is not None else ""
     reqs = [str(r).strip() for r in (req.requirements or []) if str(r).strip()]
     try:
-        job_id = await create_job_record(title, desc, reqs)
+        data = await create_job_record(title, desc, reqs)
     except Exception as e:
         logger.exception("create_job_record failed")
         raise HTTPException(status_code=500, detail=str(e)) from e
+    job_id = data["job_id"]
+    flags = [JobBiasFlag(**f) for f in (data.get("bias_flags") or [])]
     return CreateJobResponse(
         message=f"Successfully created job '{title}'.",
         job_id=job_id,
+        bias_detected=bool(data.get("bias_detected")),
+        bias_score=int(data.get("bias_score") or 0),
+        bias_flags=flags,
+        bias_summary=str(data.get("bias_summary") or ""),
     )
 
 
@@ -674,10 +799,6 @@ async def create_candidate(
     except ValueError:
         raise HTTPException(
             status_code=400, detail="Invalid job_id: no matching job."
-        ) from None
-    except asyncpg.exceptions.UniqueViolationError:
-        raise HTTPException(
-            status_code=409, detail="A candidate with this email already exists."
         ) from None
 
     background_tasks.add_task(
@@ -781,12 +902,7 @@ async def post_candidate_resume_pdf(
     try:
         rec = await patch_candidate_record(str(candidate_id), {"resume_text": text})
     except ValueError as e:
-        msg = str(e)
-        if "EMAIL_CONFLICT" in msg:
-            raise HTTPException(status_code=409, detail=msg) from e
-        raise HTTPException(status_code=422, detail=msg) from e
-    except asyncpg.exceptions.UniqueViolationError as e:
-        raise HTTPException(status_code=409, detail="Email conflict.") from e
+        raise HTTPException(status_code=422, detail=str(e)) from e
     except Exception as e:
         logger.exception("patch after PDF extract failed")
         raise HTTPException(status_code=500, detail=str(e)) from e
@@ -823,18 +939,7 @@ async def patch_candidate_endpoint(
     try:
         rec = await patch_candidate_record(str(candidate_id), payload)
     except ValueError as e:
-        msg = str(e)
-        if msg == "EMAIL_CONFLICT":
-            raise HTTPException(
-                status_code=409,
-                detail="A candidate with this email already exists.",
-            ) from e
-        raise HTTPException(status_code=422, detail=msg) from e
-    except asyncpg.exceptions.UniqueViolationError:
-        raise HTTPException(
-            status_code=409,
-            detail="A candidate with this email already exists.",
-        ) from None
+        raise HTTPException(status_code=422, detail=str(e)) from e
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
     if not rec:

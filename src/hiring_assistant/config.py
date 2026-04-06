@@ -61,6 +61,9 @@ class Settings(BaseSettings):
     # Local PDF resume upload (extract text server-side)
     resume_pdf_max_bytes: int = 5 * 1024 * 1024  # 5 MiB
 
+    # Analytics dashboard: assumed manual review hours per candidate (for hours-saved / pitch cards)
+    dashboard_manual_hours_per_candidate: float = 48.0
+
     @property
     def is_production(self) -> bool:
         return self.app_env == "production"

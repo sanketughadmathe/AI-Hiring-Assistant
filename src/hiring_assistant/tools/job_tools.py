@@ -3,9 +3,13 @@ Job-related tools for the Hiring Assistant agents.
 These functions interact directly with the AlloyDB/PostgreSQL database to manage Job records.
 """
 
+import json
 from typing import Any, List, Optional
 
+import asyncpg
+
 from hiring_assistant.db.connection import get_db_pool
+from hiring_assistant.services.jd_bias import analyze_jd_bias_safe, build_jd_text
 
 
 async def list_jobs_records(status_filter: Optional[str] = None) -> list[dict[str, Any]]:
@@ -30,23 +34,63 @@ async def list_jobs_records(status_filter: Optional[str] = None) -> list[dict[st
 
 async def create_job_record(
     title: str, description: str, requirements: List[str]
-) -> str:
+) -> dict[str, Any]:
     """
-    Insert a job row and return ``job_id`` as a string (for API / UI).
+    Insert a job row; run JD bias analysis (non-blocking for save — always inserts).
+
+    Returns a dict: job_id, bias_detected, bias_score, bias_flags (list of dicts), bias_summary.
     """
+    jd_text = build_jd_text(title, description, requirements)
+    bias_result, checked_at = await analyze_jd_bias_safe(jd_text)
+    flags_payload = [f.model_dump() for f in bias_result.flags]
+
     pool = await get_db_pool()
     async with pool.acquire() as conn:
-        row = await conn.fetchrow(
-            """
-            INSERT INTO jobs (title, description, requirements)
-            VALUES ($1, $2, $3)
-            RETURNING job_id
-            """,
-            title,
-            description,
-            requirements,
-        )
-        return str(row["job_id"])
+        try:
+            row = await conn.fetchrow(
+                """
+                INSERT INTO jobs (
+                    title, description, requirements,
+                    bias_score, bias_detected, bias_flags, bias_summary, bias_checked_at
+                )
+                VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8)
+                RETURNING job_id
+                """,
+                title,
+                description,
+                requirements,
+                bias_result.bias_score,
+                bias_result.bias_detected,
+                json.dumps(flags_payload),
+                bias_result.summary or None,
+                checked_at,
+            )
+        except asyncpg.exceptions.UndefinedColumnError:
+            row = await conn.fetchrow(
+                """
+                INSERT INTO jobs (title, description, requirements)
+                VALUES ($1, $2, $3)
+                RETURNING job_id
+                """,
+                title,
+                description,
+                requirements,
+            )
+            return {
+                "job_id": str(row["job_id"]),
+                "bias_detected": False,
+                "bias_score": 0,
+                "bias_flags": [],
+                "bias_summary": "Bias columns missing; run migration 006_jobs_bias.sql.",
+            }
+
+    return {
+        "job_id": str(row["job_id"]),
+        "bias_detected": bias_result.bias_detected,
+        "bias_score": bias_result.bias_score,
+        "bias_flags": flags_payload,
+        "bias_summary": bias_result.summary or "",
+    }
 
 
 async def create_job(title: str, description: str, requirements: List[str]) -> str:
@@ -61,8 +105,15 @@ async def create_job(title: str, description: str, requirements: List[str]) -> s
     Returns:
         A success message containing the generated job_id.
     """
-    job_id = await create_job_record(title, description, requirements)
-    return f"Successfully created job '{title}' with ID: {job_id}"
+    data = await create_job_record(title, description, requirements)
+    job_id = data["job_id"]
+    msg = f"Successfully created job '{title}' with ID: {job_id}"
+    if data.get("bias_detected"):
+        msg += (
+            f"\n\nJD bias check flagged potential issues (score {data['bias_score']}/100). "
+            "Review wording in the HireAI JD Builder for inclusivity."
+        )
+    return msg
 
 
 async def get_job_record(job_id: str) -> Optional[dict[str, Any]]:
@@ -71,24 +122,55 @@ async def get_job_record(job_id: str) -> Optional[dict[str, Any]]:
     """
     pool = await get_db_pool()
     async with pool.acquire() as conn:
-        row = await conn.fetchrow(
-            """
-            SELECT job_id, title, description, requirements, status
-            FROM jobs WHERE job_id = $1
-            """,
-            job_id,
-        )
+        try:
+            row = await conn.fetchrow(
+                """
+                SELECT job_id, title, description, requirements, status,
+                       bias_score, bias_detected, bias_flags, bias_summary, bias_checked_at
+                FROM jobs WHERE job_id = $1
+                """,
+                job_id,
+            )
+        except asyncpg.exceptions.UndefinedColumnError:
+            row = await conn.fetchrow(
+                """
+                SELECT job_id, title, description, requirements, status
+                FROM jobs WHERE job_id = $1
+                """,
+                job_id,
+            )
     if not row:
         return None
     raw_req = row["requirements"] or []
     requirements = [str(r).strip() for r in raw_req if r and str(r).strip()]
-    return {
+    out: dict[str, Any] = {
         "job_id": str(row["job_id"]),
         "title": row["title"] or "",
         "description": (row["description"] or "") if row["description"] is not None else "",
         "requirements": requirements,
         "status": row["status"] or "open",
     }
+    if "bias_score" in row.keys():
+        bf = row["bias_flags"]
+        if bf is None:
+            flags: list[Any] = []
+        elif isinstance(bf, list):
+            flags = bf
+        else:
+            flags = []
+        checked = row["bias_checked_at"]
+        out["bias_score"] = int(row["bias_score"] or 0)
+        out["bias_detected"] = bool(row["bias_detected"])
+        out["bias_flags"] = flags
+        out["bias_summary"] = (row["bias_summary"] or "") if row["bias_summary"] else ""
+        out["bias_checked_at"] = checked.isoformat() if checked else None
+    else:
+        out["bias_score"] = 0
+        out["bias_detected"] = False
+        out["bias_flags"] = []
+        out["bias_summary"] = ""
+        out["bias_checked_at"] = None
+    return out
 
 
 async def delete_job_record(job_id: str) -> bool:
