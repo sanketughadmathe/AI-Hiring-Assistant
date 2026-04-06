@@ -2,7 +2,35 @@
    AI Hiring Assistant — Frontend Application Logic
    ============================================================================= */
 
-const API_BASE = ""; // Relative paths for same-origin deployment
+/**
+ * FastAPI base URL. When the UI is opened from Live Server (e.g. :5500), `origin` would be wrong;
+ * we default to port 8000 on localhost instead.
+ * Override: <meta name="hireai-api-base" content="http://127.0.0.1:8000">
+ */
+function resolveApiBase() {
+    const meta = document.querySelector('meta[name="hireai-api-base"]');
+    const fromMeta = meta?.getAttribute("content")?.trim();
+    if (fromMeta) {
+        return fromMeta.replace(/\/$/, "");
+    }
+    if (window.location.protocol === "file:") {
+        return "http://127.0.0.1:8000";
+    }
+    const port = window.location.port;
+    if (port === "8000" || port === "8080") {
+        return window.location.origin;
+    }
+    const host = window.location.hostname;
+    if (
+        window.location.protocol === "http:" &&
+        (host === "localhost" || host === "127.0.0.1")
+    ) {
+        return `http://${host}:8000`;
+    }
+    return window.location.origin;
+}
+
+const API_BASE = resolveApiBase();
 
 /** Pipeline / API status values (must match server check constraint). */
 const CANDIDATE_STATUSES = [
@@ -370,21 +398,21 @@ function appendMessage(role, content) {
     const div = document.createElement("div");
     div.className = `message ${role}`;
     const avatarText = role === "assistant" ? "AI" : "You";
-    
+
     let processedContent = content;
-    
+
     // Intercept and format known structured data from the assistant
     if (role === "assistant" && processedContent) {
         if (processedContent.includes("] (Role:") && processedContent.includes("| ID:")) {
             const lines = processedContent.split("\n");
             let newLines = [];
             let pipelineLines = [];
-            
+
             for (let i = 0; i < lines.length; i++) {
                 // Match anything looking like "Name [Status] (Role: Title) | ID: uuid"
                 // It can start with '-', '*', or nothing.
                 const match = lines[i].match(/^(?:[-*0-9.]*\s*)?(.+?)\s+\[(.+?)\]\s+\(Role:\s*(.+?)\)\s*\|\s*ID:\s*(.+)/);
-                
+
                 if (match) {
                     pipelineLines.push(lines[i]);
                 } else {
@@ -410,10 +438,10 @@ function appendMessage(role, content) {
             processedContent = newLines.join("\n");
         }
     }
-    
+
     // Parse markdown for assistant, escape html for user
-    const formattedContent = role === "assistant" 
-        ? marked.parse(processedContent) 
+    const formattedContent = role === "assistant"
+        ? marked.parse(processedContent)
         : escapeHtml(processedContent);
 
     div.innerHTML = `
@@ -435,12 +463,12 @@ function renderPipelineTable(lines) {
             </tr>
         </thead>
         <tbody>`;
-    
+
     lines.forEach(line => {
         const match = line.match(/^(?:[-*0-9.]*\s*)?(.+?)\s+\[(.+?)\]\s+\(Role:\s*(.+?)\)\s*\|\s*ID:\s*(.+)/);
         if (!match) return;
         let [, name, status, role, id] = match;
-        
+
         name = name.replace(/^\*+|\*+$/g, '').trim();
         status = status.replace(/^\*+|\*+$/g, '').trim();
         role = role.replace(/^\*+|\*+$/g, '').trim();
@@ -457,7 +485,7 @@ function renderPipelineTable(lines) {
                 ">${id.trim().substring(0, 8)}…</td>
             </tr>`;
     });
-    
+
     html += `</tbody></table>\n`;
     return html;
 }

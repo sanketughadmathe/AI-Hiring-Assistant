@@ -425,7 +425,7 @@ async def run_agent(req: RunRequest):
 
     # Wrap incoming message
     content = types.Content(role='user', parts=[types.Part.from_text(text=req.message)])
-    
+
     # Ensure session exists or create it
     try:
         session = await runner.session_service.get_session(
@@ -441,13 +441,13 @@ async def run_agent(req: RunRequest):
             )
     except Exception as e:
         logger.warning(f"Could not explicitly check/create session: {e}")
-    
+
     agent_response = ""
     last_tool_output = ""
     try:
         async for event in runner.run_async(
-            user_id=req.user_id, 
-            session_id=req.session_id, 
+            user_id=req.user_id,
+            session_id=req.session_id,
             new_message=content
         ):
             logger.debug(f"Event type={type(event).__name__}, author={getattr(event, 'author', '?')}")
@@ -502,7 +502,7 @@ async def run_agent(req: RunRequest):
 
     if not agent_response.strip() or _is_placeholder_assistant_text(agent_response):
         agent_response = "The agent completed the action but did not return a textual response."
-        
+
     return RunResponse(
         response=agent_response,
         session_id=req.session_id

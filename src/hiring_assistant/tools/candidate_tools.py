@@ -243,7 +243,7 @@ async def update_status(
     """
     if new_status not in ALLOWED_CANDIDATE_STATUSES:
         return f"Error: Invalid status. Must be one of {tuple(sorted(ALLOWED_CANDIDATE_STATUSES))}."
-        
+
     pool = await get_db_pool()
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
@@ -303,10 +303,10 @@ async def get_pipeline(job_id: Optional[str] = None) -> str:
     """
     Returns a view of the hiring pipeline, showing candidates and their statuses.
     Optionally filters by a specific job.
-    
+
     Args:
         job_id: Optional string to filter the pipeline to a specific job.
-        
+
     Returns:
         Formatted string representing the candidate pipeline.
     """
@@ -315,10 +315,10 @@ async def get_pipeline(job_id: Optional[str] = None) -> str:
         if job_id:
             rows = await conn.fetch(
                 """
-                SELECT c.candidate_id, c.name, c.status, j.title 
-                FROM candidates c 
-                JOIN jobs j ON c.job_id = j.job_id 
-                WHERE c.job_id = $1 
+                SELECT c.candidate_id, c.name, c.status, j.title
+                FROM candidates c
+                JOIN jobs j ON c.job_id = j.job_id
+                WHERE c.job_id = $1
                 ORDER BY c.created_at DESC
                 """,
                 job_id
@@ -326,21 +326,21 @@ async def get_pipeline(job_id: Optional[str] = None) -> str:
         else:
             rows = await conn.fetch(
                 """
-                SELECT c.candidate_id, c.name, c.status, j.title 
-                FROM candidates c 
-                LEFT JOIN jobs j ON c.job_id = j.job_id 
+                SELECT c.candidate_id, c.name, c.status, j.title
+                FROM candidates c
+                LEFT JOIN jobs j ON c.job_id = j.job_id
                 ORDER BY j.title, c.created_at DESC
                 """
             )
-            
+
         if not rows:
             return "No candidates found in the pipeline."
-            
+
         result = [f"Pipeline ({len(rows)} candidates):"]
         for row in rows:
             role = row['title'] if row['title'] else "Unknown Role"
             result.append(f"- {row['name']} [{row['status']}] (Role: {role}) | ID: {row['candidate_id']}")
-            
+
         return "\n".join(result)
 
 
@@ -490,7 +490,9 @@ async def patch_candidate_record(
         except asyncpg.exceptions.UndefinedColumnError as e:
             if "resume_text" in str(e).lower():
                 raise ValueError(
-                    "resume_text requires DB migration 002_resume_screening.sql (run scripts/apply_screening_migration.sh)."
+                    "resume_text column missing: run migration 002 (scripts/apply_screening_migration.sh) "
+                    "on the same database as DATABASE_URL. If the API runs in Docker and Postgres is from "
+                    "`docker compose`, use the host port mapped in docker-compose.yml (default 5432)."
                 ) from e
             raise
 
@@ -501,10 +503,10 @@ async def patch_candidate_record(
 async def get_candidate(candidate_id: str) -> str:
     """
     Retrieves full details about a specific candidate.
-    
+
     Args:
         candidate_id: The UUID of the candidate.
-        
+
     Returns:
         A detailed formatted string of the candidate's profile.
     """
@@ -512,16 +514,16 @@ async def get_candidate(candidate_id: str) -> str:
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
             """
-            SELECT c.*, j.title 
-            FROM candidates c 
-            LEFT JOIN jobs j ON c.job_id = j.job_id 
+            SELECT c.*, j.title
+            FROM candidates c
+            LEFT JOIN jobs j ON c.job_id = j.job_id
             WHERE c.candidate_id = $1
             """,
             candidate_id
         )
         if not row:
             return f"Error: Candidate with ID {candidate_id} not found."
-            
+
         return (
             f"Candidate ID: {row['candidate_id']}\n"
             f"Name: {row['name']}\n"
@@ -538,10 +540,10 @@ async def get_candidate(candidate_id: str) -> str:
 async def search_candidates_by_name(partial_name: str) -> str:
     """
     Searches for candidates whose name matches the given search string.
-    
+
     Args:
         partial_name: The name or partial name to search for.
-        
+
     Returns:
         List of matching candidates with their IDs and current statuses.
     """
@@ -549,9 +551,9 @@ async def search_candidates_by_name(partial_name: str) -> str:
     async with pool.acquire() as conn:
         rows = await conn.fetch(
             """
-            SELECT c.candidate_id, c.name, c.email, c.status, j.title 
-            FROM candidates c 
-            LEFT JOIN jobs j ON c.job_id = j.job_id 
+            SELECT c.candidate_id, c.name, c.email, c.status, j.title
+            FROM candidates c
+            LEFT JOIN jobs j ON c.job_id = j.job_id
             WHERE c.name ILIKE $1
             ORDER BY c.name
             """,
@@ -559,10 +561,10 @@ async def search_candidates_by_name(partial_name: str) -> str:
         )
         if not rows:
             return f"No candidates found matching the name '{partial_name}'."
-            
+
         result = [f"Found {len(rows)} matching candidates for '{partial_name}':"]
         for row in rows:
             role = row['title'] if row['title'] else "Unknown Role"
             result.append(f"- Name: {row['name']} | Email: {row['email']} | Status: [{row['status']}] | Role: {role} | ID: {row['candidate_id']}")
-            
+
         return "\n".join(result)

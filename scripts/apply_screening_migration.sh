@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Apply pgvector + screening schema (002). Requires psql and DATABASE_URL.
-# Example:  export DATABASE_URL='postgresql://postgres:postgres@127.0.0.1:5433/hiring_assistant'
+# Example:  export DATABASE_URL='postgresql://postgres:postgres@127.0.0.1:5432/hiring_assistant'
 #           ./scripts/apply_screening_migration.sh
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

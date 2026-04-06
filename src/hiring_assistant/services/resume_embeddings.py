@@ -174,10 +174,17 @@ async def reindex_candidate_resume(candidate_id: str) -> None:
 
         rt = row["resume_text"] if "resume_text" in row else None
         body = (rt or "").strip() or (row["notes"] or "").strip()
-        await conn.execute(
-            "DELETE FROM resume_chunks WHERE candidate_id = $1::uuid",
-            candidate_id,
-        )
+        try:
+            await conn.execute(
+                "DELETE FROM resume_chunks WHERE candidate_id = $1::uuid",
+                candidate_id,
+            )
+        except asyncpg.exceptions.UndefinedTableError:
+            logger.warning(
+                "reindex_candidate_resume: resume_chunks missing; "
+                "use Postgres with pgvector or run migration 003."
+            )
+            return
         if not body:
             return
 

@@ -64,7 +64,11 @@ class Settings(BaseSettings):
 
     @property
     def candidate_email_allowed_domains_set(self) -> set[str]:
-        parts = [p.strip().lower() for p in self.candidate_email_allowed_domains.split(",") if p.strip()]
+        parts = [
+            p.strip().lower()
+            for p in self.candidate_email_allowed_domains.split(",")
+            if p.strip()
+        ]
         return set(parts) if parts else {"gmail.com", "icloud.com"}
 
 
