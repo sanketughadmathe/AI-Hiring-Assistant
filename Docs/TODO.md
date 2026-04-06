@@ -31,3 +31,7 @@ A calendar invite was sent to both Rachana (konikirachana@gmail.com) and Sanket.
 
 
 
+
+
+## 6 April
+- Table candidate_screenings is not populated on local and cloud as well only on Mounika's local
