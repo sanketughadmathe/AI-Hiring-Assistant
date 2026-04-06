@@ -147,6 +147,8 @@ GCP_REGION=us-east4
 ```bash
 # Start the dev server
 uv run uvicorn hiring_assistant.main:app --reload --host 0.0.0.0 --port 8080
+or
+PYTHONPATH=src uv run uvicorn hiring_assistant.main:app --reload --host 0.0.0.0 --port 8080
 ```
 
 Check: `http://localhost:8080/health` should return `{"status": "healthy"}`.
