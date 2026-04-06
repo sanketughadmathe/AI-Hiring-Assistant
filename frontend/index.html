@@ -150,8 +150,31 @@
                     Refresh
                 </button>
             </header>
-            <div class="card-grid" id="jobs-grid">
-                <div class="loading-state">Loading jobs...</div>
+            <div class="jobs-view-body">
+                <div id="jobs-list-state" class="jobs-list-state">
+                    <div class="card-grid" id="jobs-grid">
+                        <div class="loading-state">Loading jobs...</div>
+                    </div>
+                </div>
+                <div
+                    id="jobs-applicants-state"
+                    class="jobs-applicants-state is-hidden"
+                    aria-hidden="true"
+                >
+                    <div class="job-applicants-toolbar">
+                        <button type="button" class="btn btn-secondary" id="btn-job-applicants-back">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                                <path d="M19 12H5M12 19l-7-7 7-7"/>
+                            </svg>
+                            Back to jobs
+                        </button>
+                    </div>
+                    <div class="job-applicants-card">
+                        <h2 class="job-applicants-title" id="job-applicants-title">Applicants</h2>
+                        <p class="job-applicants-subtitle" id="job-applicants-subtitle"></p>
+                        <div id="job-applicants-content" class="job-applicants-content"></div>
+                    </div>
+                </div>
             </div>
         </section>
 
@@ -391,6 +414,6 @@
     </dialog>
 
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-    <script src="app.js?v=18"></script>
+    <script src="app.js?v=20"></script>
 </body>
 </html>

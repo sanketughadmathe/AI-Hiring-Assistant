@@ -55,6 +55,9 @@ class Settings(BaseSettings):
     # After screening, map decision → pipeline status + templated email (update_status)
     screening_auto_pipeline_update: bool = True
 
+    # Queue run_screening after candidate create / resume update (HTTP + chat add_candidate)
+    screening_on_candidate_apply: bool = True
+
     # Local PDF resume upload (extract text server-side)
     resume_pdf_max_bytes: int = 5 * 1024 * 1024  # 5 MiB
 

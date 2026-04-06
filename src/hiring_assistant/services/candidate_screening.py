@@ -59,7 +59,9 @@ def decision_from_score(score: float) -> str:
 def map_screening_decision_to_pipeline_status(decision: str) -> str | None:
     """Map SHORTLIST/MAYBE/REJECT to candidates.status; unknown returns None."""
     d = (decision or "").strip().upper()
-    if d in ("SHORTLIST", "MAYBE"):
+    if d == "SHORTLIST":
+        return "Interview"
+    if d == "MAYBE":
         return "Screening"
     if d == "REJECT":
         return "Rejected"
@@ -481,10 +483,42 @@ async def run_screening(
             "Screening tables missing. Apply migrations 002_resume_screening.sql (and 003_pgvector_resume_chunks.sql for vector search)."
         ) from e
 
-    pipeline_note = await apply_screening_decision_to_pipeline(candidate_id, decision)
+    # Do not move pipeline or send mail on thin evidence (e.g. POST /candidates before PDF
+    # finishes); a second run with resume would otherwise send rejection then interview/screening.
+    pipeline_note: str | None = None
+    if limited_evidence:
+        pipeline_note = (
+            "Pipeline and candidate email unchanged: no resume or notes yet; "
+            "screening row saved. A full run after resume upload will update status when enabled."
+        )
+    else:
+        pipeline_note = await apply_screening_decision_to_pipeline(candidate_id, decision)
+
     if pipeline_note:
         result = {**result, "pipeline_update_note": pipeline_note}
     return result
+
+
+async def screen_candidate_apply_background(
+    candidate_id: str,
+    job_id: str,
+    *,
+    force_refresh: bool = False,
+) -> None:
+    """
+    Best-effort screening after apply or resume update (HTTP BackgroundTasks or asyncio.create_task).
+    Respects screening_on_candidate_apply; logs and swallows errors.
+    """
+    if not settings.screening_on_candidate_apply:
+        return
+    try:
+        await run_screening(candidate_id, job_id, force_refresh=force_refresh)
+    except Exception:
+        logger.exception(
+            "screen_candidate_apply_background failed candidate_id=%s job_id=%s",
+            candidate_id,
+            job_id,
+        )
 
 
 async def rank_screenings_for_job(job_id: str, top_n: int = 10) -> list[dict[str, Any]]:

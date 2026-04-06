@@ -42,6 +42,9 @@ const CANDIDATE_STATUSES = [
     "Rejected",
 ];
 
+/** When the job applicants panel is open, holds the active job for refresh/delete reload. */
+let jobApplicantsContext = { jobId: null, jobTitle: "" };
+
 const PROMPT_SCHEDULE_INTERVIEW =
     "I need to schedule an interview. I'll provide the candidate name, interviewer, and preferred date/time options.";
 const PROMPT_EMAIL_CANDIDATE =
@@ -187,7 +190,10 @@ function setActiveView(view) {
     document.querySelectorAll(".view").forEach(v => {
         v.classList.toggle("active", v.id === `view-${view}`);
     });
-    if (view === "jobs") loadJobs();
+    if (view === "jobs") {
+        resetJobsViewToList();
+        loadJobs();
+    }
     if (view === "pipeline") loadPipeline();
     if (view === "add-candidate") loadAddCandidateForm();
     if (view === "jd-builder") onEnterJdBuilder();
@@ -215,7 +221,18 @@ function openJdBuilder() {
 function refreshCurrentView() {
     const active = document.querySelector(".view.active");
     if (!active) return;
-    if (active.id === "view-jobs") loadJobs();
+    if (active.id === "view-jobs") {
+        const panel = document.getElementById("jobs-applicants-state");
+        if (
+            panel &&
+            !panel.classList.contains("is-hidden") &&
+            jobApplicantsContext.jobId
+        ) {
+            loadJobApplicants(jobApplicantsContext.jobId);
+        } else {
+            loadJobs();
+        }
+    }
     else if (active.id === "view-pipeline") loadPipeline();
     else if (active.id === "view-add-candidate") loadAddCandidateForm();
 }
@@ -612,7 +629,7 @@ function setupCandidateForm() {
                 feedback.classList.add("error");
                 return;
             }
-            let msg = `${data.message} Open Pipeline to see them. ID: ${data.candidate_id}`;
+            let msg = `${data.message} Open Pipeline to see them. ID: ${data.candidate_id}. Automatic screening runs in the background.`;
             if (resumeFile && data.candidate_id) {
                 feedback.textContent = `${msg} Uploading resume…`;
                 feedback.classList.add("success");
@@ -958,13 +975,190 @@ function setupJdBuilder() {
 // =============================================================================
 
 function setupRefreshButtons() {
-    document.getElementById("btn-refresh-jobs").addEventListener("click", loadJobs);
+    document.getElementById("btn-refresh-jobs").addEventListener("click", () => {
+        const panel = document.getElementById("jobs-applicants-state");
+        if (
+            panel &&
+            !panel.classList.contains("is-hidden") &&
+            jobApplicantsContext.jobId
+        ) {
+            loadJobApplicants(jobApplicantsContext.jobId);
+        } else {
+            loadJobs();
+        }
+    });
     document.getElementById("btn-refresh-pipeline").addEventListener("click", loadPipeline);
+    document.getElementById("btn-job-applicants-back")?.addEventListener("click", backToJobsList);
 }
 
 function jobStatusLabel(status) {
     if (!status) return "";
     return status.charAt(0).toUpperCase() + status.slice(1).toLowerCase();
+}
+
+function resetJobsViewToList() {
+    jobApplicantsContext = { jobId: null, jobTitle: "" };
+    const list = document.getElementById("jobs-list-state");
+    const panel = document.getElementById("jobs-applicants-state");
+    if (list) list.classList.remove("is-hidden");
+    if (panel) {
+        panel.classList.add("is-hidden");
+        panel.setAttribute("aria-hidden", "true");
+    }
+}
+
+function showJobApplicantsPanel(jobId, jobTitle) {
+    const title = jobTitle != null ? String(jobTitle).trim() : "";
+    jobApplicantsContext = { jobId, jobTitle: title };
+    document.getElementById("jobs-list-state")?.classList.add("is-hidden");
+    const panel = document.getElementById("jobs-applicants-state");
+    if (panel) {
+        panel.classList.remove("is-hidden");
+        panel.setAttribute("aria-hidden", "false");
+    }
+    const h = document.getElementById("job-applicants-title");
+    if (h) h.textContent = title ? `Applicants — ${title}` : "Applicants";
+    const sub = document.getElementById("job-applicants-subtitle");
+    if (sub) sub.textContent = `Job ID: ${jobId}`;
+    loadJobApplicants(jobId);
+}
+
+function backToJobsList() {
+    resetJobsViewToList();
+    loadJobs();
+}
+
+/**
+ * Sort by screening score descending; unscreened last (API order preserved).
+ * Assigns display rank 1..n only for rows with a numeric score.
+ */
+function buildJobApplicantRows(candidates) {
+    const list = Array.isArray(candidates)
+        ? candidates.filter((c) => c && String(c.candidate_id || "").trim())
+        : [];
+    const withScore = [];
+    const withoutScore = [];
+    for (const c of list) {
+        const s = c.screening_score;
+        const n = s == null || Number.isNaN(Number(s)) ? null : Number(s);
+        if (n == null) withoutScore.push(c);
+        else withScore.push({ candidate: c, score: n });
+    }
+    withScore.sort((a, b) => {
+        if (b.score !== a.score) return b.score - a.score;
+        return String(a.candidate.candidate_id).localeCompare(String(b.candidate.candidate_id));
+    });
+    const ordered = [...withScore.map((x) => x.candidate), ...withoutScore];
+    let nextRank = 1;
+    return ordered.map((c) => {
+        const s = c.screening_score;
+        const n = s == null || Number.isNaN(Number(s)) ? null : Number(s);
+        const rankDisplay = n == null ? "—" : String(nextRank++);
+        return { candidate: c, rankDisplay };
+    });
+}
+
+async function loadJobApplicants(jobId) {
+    const container = document.getElementById("job-applicants-content");
+    if (!container) return;
+    container.innerHTML = '<div class="loading-state">Loading applicants…</div>';
+
+    try {
+        const res = await fetch(
+            `${API_BASE}/pipeline/data?job_id=${encodeURIComponent(jobId)}`
+        );
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            container.innerHTML = `<div class="empty-state">⚠️ ${escapeHtml(formatApiDetail(data.detail) || "Could not load applicants")}</div>`;
+            return;
+        }
+        const candidates = Array.isArray(data.candidates) ? data.candidates : [];
+
+        if (!candidates.length) {
+            container.innerHTML =
+                '<div class="empty-state">No applicants for this job yet. Add candidates from <strong>Add candidate</strong> or chat.</div>';
+            return;
+        }
+
+        const rows = buildJobApplicantRows(candidates);
+        let html = `
+        <div class="job-applicants-table-scroll">
+        <table class="pipeline-table job-applicants-table">
+            <thead>
+                <tr>
+                    <th class="job-applicants-rank-col">Rank</th>
+                    <th>Candidate</th>
+                    <th>Status</th>
+                    <th class="pipeline-score-col">Screening</th>
+                    <th>ID</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+        `;
+
+        rows.forEach(({ candidate: c, rankDisplay }) => {
+            const name = c.name != null ? String(c.name) : "";
+            const status = c.status != null ? String(c.status) : "";
+            const cid = String(c.candidate_id).trim();
+            const statusClass = status.toLowerCase().replace(/\s+/g, "");
+            const scoreCell = formatPipelineScreeningCell(
+                c.screening_score,
+                c.screening_decision
+            );
+            html += `
+                <tr class="pipeline-candidate-row job-applicants-row" data-candidate-id="${escapeHtml(cid)}">
+                    <td class="job-applicants-rank-cell">${escapeHtml(rankDisplay)}</td>
+                    <td><strong>${escapeHtml(name)}</strong></td>
+                    <td><span class="status-pill ${statusClass}">${escapeHtml(status)}</span></td>
+                    <td class="pipeline-score-cell">${scoreCell}</td>
+                    <td class="candidate-id-cell" title="${escapeHtml(cid)}" data-copy-id="${escapeHtml(cid)}">${escapeHtml(cid.slice(0, 8))}…</td>
+                    <td class="pipeline-actions-cell">
+                        <button type="button" class="btn btn-danger pipeline-delete-btn" data-delete-candidate="${escapeHtml(cid)}">Delete</button>
+                    </td>
+                </tr>
+            `;
+        });
+
+        html += `</tbody></table></div>`;
+        container.innerHTML = html;
+
+        const table = container.querySelector(".job-applicants-table");
+        if (table) {
+            table.addEventListener("click", (e) => {
+                const delBtn = e.target.closest("[data-delete-candidate]");
+                if (delBtn) {
+                    const candidateId = delBtn.getAttribute("data-delete-candidate");
+                    if (candidateId) {
+                        deletePipelineCandidate(candidateId, () =>
+                            loadJobApplicants(jobId)
+                        );
+                    }
+                    return;
+                }
+                const copyCell = e.target.closest(".candidate-id-cell[data-copy-id]");
+                if (copyCell) {
+                    const uuid = copyCell.getAttribute("data-copy-id");
+                    if (uuid) {
+                        navigator.clipboard.writeText(uuid);
+                        const prev = copyCell.textContent;
+                        copyCell.textContent = "Copied!";
+                        setTimeout(() => {
+                            copyCell.textContent = prev;
+                        }, 1500);
+                    }
+                    return;
+                }
+                const row = e.target.closest("tr[data-candidate-id]");
+                if (row) {
+                    const openId = row.getAttribute("data-candidate-id");
+                    if (openId) openCandidateDetail(openId);
+                }
+            });
+        }
+    } catch (err) {
+        container.innerHTML = `<div class="empty-state">⚠️ Failed to load applicants: ${escapeHtml(err.message)}</div>`;
+    }
 }
 
 function setupJobJdDialog() {
@@ -1281,6 +1475,7 @@ async function patchJobStatus(jobId, status) {
 }
 
 async function loadJobs() {
+    resetJobsViewToList();
     const grid = document.getElementById("jobs-grid");
     grid.innerHTML = '<div class="loading-state">Loading jobs...</div>';
 
@@ -1316,11 +1511,15 @@ async function loadJobs() {
                 </div>
                 <div class="job-id">ID: ${escapeHtml(j.job_id)}</div>
                 <div class="job-card-actions">
+                    <button type="button" class="btn btn-primary" data-act="applicants">Applicants</button>
                     <button type="button" class="btn btn-ghost" data-act="view">View JD</button>
                     <button type="button" class="btn btn-danger" data-act="delete">Delete</button>
                     ${statusBtnHtml}
                 </div>
             `;
+            card.querySelector("[data-act='applicants']")?.addEventListener("click", () =>
+                showJobApplicantsPanel(j.job_id, j.title || "")
+            );
             card.querySelector("[data-act='view']")?.addEventListener("click", () => viewJobJd(j.job_id));
             card.querySelector("[data-act='delete']")?.addEventListener("click", () =>
                 deleteJob(j.job_id, j.title || "")
@@ -1342,7 +1541,7 @@ async function loadJobs() {
 // Pipeline
 // =============================================================================
 
-async function deletePipelineCandidate(candidateId) {
+async function deletePipelineCandidate(candidateId, afterDelete) {
     if (
         !confirm(
             "Permanently delete this candidate? Their email and interview history rows for this profile are removed as well."
@@ -1357,10 +1556,26 @@ async function deletePipelineCandidate(candidateId) {
             alert(formatApiDetail(data.detail) || "Delete failed");
             return;
         }
-        loadPipeline();
+        if (typeof afterDelete === "function") {
+            afterDelete();
+        } else {
+            loadPipeline();
+        }
     } catch (err) {
         alert(err.message || "Delete failed");
     }
+}
+
+function formatPipelineScreeningCell(score, decision) {
+    if (score == null || Number.isNaN(Number(score))) {
+        return '<span class="pipeline-score-empty">—</span>';
+    }
+    const n = Number(score);
+    const dec = decision ? String(decision).trim() : "";
+    const decHtml = dec
+        ? `<span class="pipeline-decision-hint" title="Screening decision">${escapeHtml(dec)}</span>`
+        : "";
+    return `<span class="pipeline-score-value">${n.toFixed(1)}</span>${decHtml ? " " + decHtml : ""}`;
 }
 
 async function loadPipeline() {
@@ -1368,17 +1583,14 @@ async function loadPipeline() {
     container.innerHTML = '<div class="loading-state">Loading pipeline...</div>';
 
     try {
-        const res = await fetch(`${API_BASE}/pipeline`);
+        const res = await fetch(`${API_BASE}/pipeline/data`);
         const data = await res.json();
-        const raw = data.pipeline || "";
+        const candidates = Array.isArray(data.candidates) ? data.candidates : [];
 
-        if (!raw || raw === "No candidates found in the pipeline.") {
+        if (!candidates.length) {
             container.innerHTML = '<div class="empty-state">No candidates in the pipeline yet.</div>';
             return;
         }
-
-        // Parse: "Pipeline (N candidates):\n- Name [Status] (Role: Title) | ID: uuid"
-        const lines = raw.split("\n").filter(l => l.startsWith("- "));
 
         let html = `
         <table class="pipeline-table">
@@ -1387,6 +1599,7 @@ async function loadPipeline() {
                     <th>Candidate</th>
                     <th>Status</th>
                     <th>Role</th>
+                    <th class="pipeline-score-col">Screening</th>
                     <th>ID</th>
                     <th>Actions</th>
                 </tr>
@@ -1394,17 +1607,20 @@ async function loadPipeline() {
             <tbody>
         `;
 
-        lines.forEach(line => {
-            const match = line.match(/- (.+?) \[(.+?)\] \(Role: (.+?)\) \| ID: (.+)/);
-            if (!match) return;
-            const [, name, status, role, id] = match;
-            const cid = id.trim();
+        candidates.forEach((c) => {
+            const name = c.name != null ? String(c.name) : "";
+            const status = c.status != null ? String(c.status) : "";
+            const role = c.role != null ? String(c.role) : "";
+            const cid = c.candidate_id != null ? String(c.candidate_id).trim() : "";
+            if (!cid) return;
             const statusClass = status.toLowerCase().replace(/\s+/g, "");
+            const scoreCell = formatPipelineScreeningCell(c.screening_score, c.screening_decision);
             html += `
                 <tr class="pipeline-candidate-row" data-candidate-id="${escapeHtml(cid)}">
                     <td><strong>${escapeHtml(name)}</strong></td>
                     <td><span class="status-pill ${statusClass}">${escapeHtml(status)}</span></td>
                     <td>${escapeHtml(role)}</td>
+                    <td class="pipeline-score-cell">${scoreCell}</td>
                     <td class="candidate-id-cell" title="${escapeHtml(cid)}" data-copy-id="${escapeHtml(cid)}">${escapeHtml(cid.slice(0, 8))}…</td>
                     <td class="pipeline-actions-cell">
                         <button type="button" class="btn btn-danger pipeline-delete-btn" data-delete-candidate="${escapeHtml(cid)}">Delete</button>
