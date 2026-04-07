@@ -14,23 +14,19 @@ All through a single conversational interface, deployed on **Google Cloud Run**.
 
 ## Architecture
 
-```
-User (Recruiter) → Cloud Run API
-                      │
-                      ▼
-                primary_agent (Gemini 2.5 Flash)
-               ┌────┬────┬────┬────┐
-               ▼    ▼    ▼    ▼
-             JD   Cand  Sched Email
-            Agent Agent Agent Agent
-               │    │    │    │
-               └────┴────┴────┘
-                      │
-                      ▼
-                  AlloyDB (PostgreSQL)
-                  + Google Calendar MCP
-                  + Gmail MCP
-```
+
+Recruiter
+│
+▼
+Orchestrator Agent
+├── JD Builder Agent        → Vertex AI (generate + embed JD) → AlloyDB
+├── Bias Detection Agent    → Gemini (analyze JD for bias flags)
+├── Screening Agent         → Vertex AI embeddings + pgvector (score resume vs JD)
+└── Scheduler Agent         → MCP → Google Calendar API (create event + GMeet)
+Status Update
+├── MCP Mail Agent          → Gmail API (automated candidate emails)
+└── Analytics Engine        → AlloyDB queries → Dashboard
+
 
 ## Tech Stack
 
