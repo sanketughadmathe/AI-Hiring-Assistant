@@ -26,6 +26,18 @@ ALLOWED_CANDIDATE_STATUSES = frozenset(
 _SQL_CANDIDATE_DETAIL = """
     SELECT c.candidate_id, c.name, c.email, c.phone, c.job_id, c.status,
            c.interview_scheduled, c.interview_datetime, c.notes, c.resume_text,
+           c.created_at, c.updated_at, j.title AS job_title,
+           cs.screening_duration_ms
+    FROM candidates c
+    LEFT JOIN jobs j ON c.job_id = j.job_id
+    LEFT JOIN candidate_screenings cs ON cs.candidate_id = c.candidate_id
+        AND c.job_id IS NOT NULL AND cs.job_id = c.job_id
+    WHERE c.candidate_id = $1::uuid
+"""
+
+_SQL_CANDIDATE_DETAIL_NO_DURATION_MS = """
+    SELECT c.candidate_id, c.name, c.email, c.phone, c.job_id, c.status,
+           c.interview_scheduled, c.interview_datetime, c.notes, c.resume_text,
            c.created_at, c.updated_at, j.title AS job_title
     FROM candidates c
     LEFT JOIN jobs j ON c.job_id = j.job_id
@@ -45,11 +57,14 @@ _SQL_CANDIDATE_DETAIL_LEGACY = """
 async def _fetch_candidate_detail_row(
     conn: asyncpg.Connection, candidate_id: str
 ) -> Optional[asyncpg.Record]:
-    """Prefer schema with resume_text (002); fall back to 001-only databases."""
+    """Prefer resume_text (002) + screening duration (004); fall back when columns missing."""
     try:
         return await conn.fetchrow(_SQL_CANDIDATE_DETAIL, candidate_id)
     except asyncpg.exceptions.UndefinedColumnError:
-        return await conn.fetchrow(_SQL_CANDIDATE_DETAIL_LEGACY, candidate_id)
+        try:
+            return await conn.fetchrow(_SQL_CANDIDATE_DETAIL_NO_DURATION_MS, candidate_id)
+        except asyncpg.exceptions.UndefinedColumnError:
+            return await conn.fetchrow(_SQL_CANDIDATE_DETAIL_LEGACY, candidate_id)
 
 
 async def insert_candidate_record(
@@ -57,7 +72,6 @@ async def insert_candidate_record(
 ) -> Any:
     """
     Insert candidate row. Raises ValueError if job_id invalid.
-    Raises asyncpg.UniqueViolationError on duplicate email.
     """
     pool = await get_db_pool()
     async with pool.acquire() as conn:
@@ -130,8 +144,16 @@ async def add_candidate(name: str, email: str, phone: Optional[str], job_id: str
         cid = await insert_candidate_record(name_clean, email_norm, phone_store, job_id)
     except ValueError:
         return "Error: No job found with that job ID."
-    except asyncpg.exceptions.UniqueViolationError:
-        return "Error: A candidate with this email already exists."
+
+    import asyncio
+
+    from hiring_assistant.services.candidate_screening import (
+        screen_candidate_apply_background,
+    )
+
+    asyncio.create_task(
+        screen_candidate_apply_background(str(cid), str(job_id), force_refresh=False)
+    )
 
     return (
         f"Successfully added candidate '{name_clean}' with ID: {cid}.\n\n"
@@ -185,6 +207,13 @@ def _status_change_email(
         f"{closing}"
     )
 
+    screening_body = (
+        f"Hi {name},\n\n"
+        f"Thank you for your interest. Your application for {role} is now under review by our team."
+        f"{_format_job_details_block(job_description, job_requirements)}"
+        f"{closing}"
+    )
+
     templates = {
         "Applied": (
             "acknowledgement",
@@ -194,7 +223,7 @@ def _status_change_email(
         "Screening": (
             "follow_up",
             f"Update on your application – {role}",
-            f"Hi {name},\n\nThank you for your interest. Your application for {role} is now under review by our team.{closing}",
+            screening_body,
         ),
         "Interview": (
             "interview_invite",
@@ -277,7 +306,7 @@ async def update_status(
             )
             if jrow:
                 job_title = jrow["title"]
-                if new_status == "Interview":
+                if new_status in ("Interview", "Screening"):
                     job_description = jrow["description"]
                     job_requirements = jrow["requirements"]
 
@@ -299,6 +328,134 @@ async def update_status(
         return f"Successfully updated status for {name} to {new_status}.{email_note}"
 
 
+async def get_pipeline_rows(
+    job_id: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Pipeline rows for JSON APIs (web UI). Includes optional screening score/decision
+    when candidate_screenings exists and matches candidate.job_id.
+    """
+    pool = await get_db_pool()
+    async with pool.acquire() as conn:
+        has_screening = True
+        has_screening_duration = True
+        try:
+            try:
+                if job_id:
+                    rows = await conn.fetch(
+                        """
+                        SELECT c.candidate_id, c.name, c.status, j.title AS job_title,
+                               cs.score AS screening_score, cs.decision AS screening_decision,
+                               cs.screening_duration_ms AS screening_duration_ms
+                        FROM candidates c
+                        JOIN jobs j ON c.job_id = j.job_id
+                        LEFT JOIN candidate_screenings cs
+                          ON cs.candidate_id = c.candidate_id AND cs.job_id = c.job_id
+                        WHERE c.job_id = $1::uuid
+                        ORDER BY c.created_at DESC
+                        """,
+                        job_id,
+                    )
+                else:
+                    rows = await conn.fetch(
+                        """
+                        SELECT c.candidate_id, c.name, c.status, j.title AS job_title,
+                               cs.score AS screening_score, cs.decision AS screening_decision,
+                               cs.screening_duration_ms AS screening_duration_ms
+                        FROM candidates c
+                        LEFT JOIN jobs j ON c.job_id = j.job_id
+                        LEFT JOIN candidate_screenings cs
+                          ON cs.candidate_id = c.candidate_id
+                             AND c.job_id IS NOT NULL
+                             AND cs.job_id = c.job_id
+                        ORDER BY j.title NULLS LAST, c.created_at DESC
+                        """
+                    )
+            except asyncpg.exceptions.UndefinedColumnError:
+                has_screening_duration = False
+                if job_id:
+                    rows = await conn.fetch(
+                        """
+                        SELECT c.candidate_id, c.name, c.status, j.title AS job_title,
+                               cs.score AS screening_score, cs.decision AS screening_decision
+                        FROM candidates c
+                        JOIN jobs j ON c.job_id = j.job_id
+                        LEFT JOIN candidate_screenings cs
+                          ON cs.candidate_id = c.candidate_id AND cs.job_id = c.job_id
+                        WHERE c.job_id = $1::uuid
+                        ORDER BY c.created_at DESC
+                        """,
+                        job_id,
+                    )
+                else:
+                    rows = await conn.fetch(
+                        """
+                        SELECT c.candidate_id, c.name, c.status, j.title AS job_title,
+                               cs.score AS screening_score, cs.decision AS screening_decision
+                        FROM candidates c
+                        LEFT JOIN jobs j ON c.job_id = j.job_id
+                        LEFT JOIN candidate_screenings cs
+                          ON cs.candidate_id = c.candidate_id
+                             AND c.job_id IS NOT NULL
+                             AND cs.job_id = c.job_id
+                        ORDER BY j.title NULLS LAST, c.created_at DESC
+                        """
+                    )
+        except asyncpg.exceptions.UndefinedTableError:
+            has_screening = False
+            has_screening_duration = False
+            if job_id:
+                rows = await conn.fetch(
+                    """
+                    SELECT c.candidate_id, c.name, c.status, j.title AS job_title
+                    FROM candidates c
+                    JOIN jobs j ON c.job_id = j.job_id
+                    WHERE c.job_id = $1::uuid
+                    ORDER BY c.created_at DESC
+                    """,
+                    job_id,
+                )
+            else:
+                rows = await conn.fetch(
+                    """
+                    SELECT c.candidate_id, c.name, c.status, j.title AS job_title
+                    FROM candidates c
+                    LEFT JOIN jobs j ON c.job_id = j.job_id
+                    ORDER BY j.title NULLS LAST, c.created_at DESC
+                    """
+                )
+
+    out: List[Dict[str, Any]] = []
+    for row in rows:
+        score_v: Optional[float] = None
+        dec_v: Optional[str] = None
+        dur_v: Optional[int] = None
+        if has_screening:
+            s = row["screening_score"]
+            if s is not None:
+                score_v = float(s)
+            d = row["screening_decision"]
+            if d:
+                dec_v = str(d)
+            if has_screening_duration:
+                dm = row["screening_duration_ms"]
+                if dm is not None:
+                    dur_v = int(dm)
+        role = row["job_title"] if row["job_title"] else "Unknown Role"
+        out.append(
+            {
+                "candidate_id": str(row["candidate_id"]),
+                "name": row["name"],
+                "status": row["status"],
+                "role": role,
+                "screening_score": score_v,
+                "screening_decision": dec_v,
+                "screening_duration_ms": dur_v,
+            }
+        )
+    return out
+
+
 async def get_pipeline(job_id: Optional[str] = None) -> str:
     """
     Returns a view of the hiring pipeline, showing candidates and their statuses.
@@ -310,38 +467,18 @@ async def get_pipeline(job_id: Optional[str] = None) -> str:
     Returns:
         Formatted string representing the candidate pipeline.
     """
-    pool = await get_db_pool()
-    async with pool.acquire() as conn:
-        if job_id:
-            rows = await conn.fetch(
-                """
-                SELECT c.candidate_id, c.name, c.status, j.title
-                FROM candidates c
-                JOIN jobs j ON c.job_id = j.job_id
-                WHERE c.job_id = $1
-                ORDER BY c.created_at DESC
-                """,
-                job_id
-            )
-        else:
-            rows = await conn.fetch(
-                """
-                SELECT c.candidate_id, c.name, c.status, j.title
-                FROM candidates c
-                LEFT JOIN jobs j ON c.job_id = j.job_id
-                ORDER BY j.title, c.created_at DESC
-                """
-            )
+    rows = await get_pipeline_rows(job_id)
+    if not rows:
+        return "No candidates found in the pipeline."
 
-        if not rows:
-            return "No candidates found in the pipeline."
+    result = [f"Pipeline ({len(rows)} candidates):"]
+    for r in rows:
+        result.append(
+            f"- {r['name']} [{r['status']}] (Role: {r['role']}) | ID: {r['candidate_id']}"
+        )
 
-        result = [f"Pipeline ({len(rows)} candidates):"]
-        for row in rows:
-            role = row['title'] if row['title'] else "Unknown Role"
-            result.append(f"- {row['name']} [{row['status']}] (Role: {role}) | ID: {row['candidate_id']}")
+    return "\n".join(result)
 
-        return "\n".join(result)
 
 
 def _candidate_record_to_dict(row: Any) -> Dict[str, Any]:
@@ -351,6 +488,13 @@ def _candidate_record_to_dict(row: Any) -> Dict[str, Any]:
         return d.isoformat()
 
     jid = row["job_id"]
+    dur_ms: Optional[int] = None
+    try:
+        dm = row["screening_duration_ms"]
+        if dm is not None:
+            dur_ms = int(dm)
+    except (KeyError, IndexError):
+        pass
     return {
         "candidate_id": str(row["candidate_id"]),
         "name": row["name"],
@@ -365,6 +509,7 @@ def _candidate_record_to_dict(row: Any) -> Dict[str, Any]:
         "resume_text": (row["resume_text"] or "") if "resume_text" in row else "",
         "created_at": iso(row["created_at"]),
         "updated_at": iso(row["updated_at"]),
+        "screening_duration_ms": dur_ms,
     }
 
 
@@ -375,7 +520,22 @@ async def get_candidate_record(candidate_id: str) -> Optional[Dict[str, Any]]:
         row = await _fetch_candidate_detail_row(conn, candidate_id)
     if not row:
         return None
-    return _candidate_record_to_dict(row)
+    d = _candidate_record_to_dict(row)
+    jid = d.get("job_id")
+    if jid:
+        from hiring_assistant.services.candidate_screening import (
+            get_cached_screening,
+            screening_detail_for_api,
+        )
+
+        try:
+            scr = await get_cached_screening(candidate_id, jid)
+            d["screening"] = screening_detail_for_api(scr) if scr else None
+        except Exception:
+            d["screening"] = None
+    else:
+        d["screening"] = None
+    return d
 
 
 async def patch_candidate_record(
@@ -384,7 +544,7 @@ async def patch_candidate_record(
     """
     Partial update by key. `updates` must be non-empty.
     Returns updated candidate dict, or None if candidate not found.
-    Raises ValueError for validation errors; use message EMAIL_CONFLICT for 409.
+    Raises ValueError for validation errors.
     """
     pool = await get_db_pool()
     now = dt.datetime.now(dt.UTC)
@@ -412,16 +572,6 @@ async def patch_candidate_record(
             email_norm = validate_candidate_email(
                 updates["email"], settings.candidate_email_allowed_domains_set
             )
-            dup = await conn.fetchrow(
-                """
-                SELECT 1 FROM candidates
-                WHERE LOWER(email) = LOWER($1) AND candidate_id <> $2::uuid
-                """,
-                email_norm,
-                candidate_id,
-            )
-            if dup:
-                raise ValueError("EMAIL_CONFLICT")
             fragments.append(f"email = ${n}")
             vals.append(email_norm)
             n += 1

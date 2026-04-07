@@ -28,9 +28,10 @@ async def test_create_and_get_job():
     
     assert "Successfully created job" in create_result
     
-    # Extract ID from success message string
-    job_id = create_result.split("ID: ")[-1].strip()
-    assert len(job_id) == 36 # UUID format length
+    # Extract ID from success message string (may include bias note on following lines)
+    tail = create_result.split("ID: ")[-1].strip()
+    job_id = tail.split()[0]
+    assert len(job_id) == 36  # UUID format length
     
     # 2. Get Job
     get_result = await get_job(job_id)

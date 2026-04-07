@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from typing import Any, Optional
 
 import asyncpg
@@ -59,7 +60,9 @@ def decision_from_score(score: float) -> str:
 def map_screening_decision_to_pipeline_status(decision: str) -> str | None:
     """Map SHORTLIST/MAYBE/REJECT to candidates.status; unknown returns None."""
     d = (decision or "").strip().upper()
-    if d in ("SHORTLIST", "MAYBE"):
+    if d == "SHORTLIST":
+        return "Interview"
+    if d == "MAYBE":
         return "Screening"
     if d == "REJECT":
         return "Rejected"
@@ -156,23 +159,61 @@ async def get_cached_screening(candidate_id: str, job_id: str) -> Optional[dict[
     pool = await get_db_pool()
     async with pool.acquire() as conn:
         try:
-            row = await conn.fetchrow(
-                """
-                SELECT screening_id, candidate_id, job_id, score, skill_match,
-                       experience_match, project_match, semantic_match, decision,
-                       strengths, missing_skills, risk_flags, reasoning,
-                       retrieved_snippets, created_at, updated_at
-                FROM candidate_screenings
-                WHERE candidate_id = $1::uuid AND job_id = $2::uuid
-                """,
-                candidate_id,
-                job_id,
-            )
+            try:
+                row = await conn.fetchrow(
+                    """
+                    SELECT screening_id, candidate_id, job_id, score, skill_match,
+                           experience_match, project_match, semantic_match, decision,
+                           strengths, missing_skills, risk_flags, reasoning,
+                           retrieved_snippets, created_at, updated_at,
+                           screening_duration_ms
+                    FROM candidate_screenings
+                    WHERE candidate_id = $1::uuid AND job_id = $2::uuid
+                    """,
+                    candidate_id,
+                    job_id,
+                )
+            except asyncpg.exceptions.UndefinedColumnError:
+                row = await conn.fetchrow(
+                    """
+                    SELECT screening_id, candidate_id, job_id, score, skill_match,
+                           experience_match, project_match, semantic_match, decision,
+                           strengths, missing_skills, risk_flags, reasoning,
+                           retrieved_snippets, created_at, updated_at
+                    FROM candidate_screenings
+                    WHERE candidate_id = $1::uuid AND job_id = $2::uuid
+                    """,
+                    candidate_id,
+                    job_id,
+                )
         except asyncpg.exceptions.UndefinedTableError:
             return None
     if not row:
         return None
     return _screening_row_to_dict(row)
+
+
+def screening_detail_for_api(full: dict[str, Any]) -> dict[str, Any]:
+    """Subset of a screening row + score weights for GET /candidates JSON (no snippets)."""
+    return {
+        "score": float(full["score"]),
+        "decision": str(full["decision"]),
+        "skill_match": float(full["skill_match"]),
+        "experience_match": float(full["experience_match"]),
+        "project_match": float(full["project_match"]),
+        "semantic_match": float(full["semantic_match"]),
+        "reasoning": (full.get("reasoning") or "") or "",
+        "strengths": list(full.get("strengths") or []),
+        "missing_skills": list(full.get("missing_skills") or []),
+        "risk_flags": list(full.get("risk_flags") or []),
+        "updated_at": full.get("updated_at"),
+        "score_weights": {
+            "skill_match": W_SKILL,
+            "experience_match": W_EXPERIENCE,
+            "project_match": W_PROJECT,
+            "semantic_match": W_SEMANTIC,
+        },
+    }
 
 
 def _screening_row_to_dict(row: Any) -> dict[str, Any]:
@@ -205,7 +246,18 @@ def _screening_row_to_dict(row: Any) -> dict[str, Any]:
         "retrieved_snippets": row["retrieved_snippets"],
         "created_at": row["created_at"].isoformat() if row["created_at"] else None,
         "updated_at": row["updated_at"].isoformat() if row["updated_at"] else None,
+        "screening_duration_ms": _row_screening_duration_ms(row),
     }
+
+
+def _row_screening_duration_ms(row: Any) -> Optional[int]:
+    try:
+        v = row["screening_duration_ms"]
+    except (KeyError, IndexError):
+        return None
+    if v is None:
+        return None
+    return int(v)
 
 
 def format_screening_summary(d: dict[str, Any], *, candidate_name: str = "") -> str:
@@ -271,55 +323,116 @@ async def _upsert_screening(
     risk_flags: list[str],
     reasoning: str,
     retrieved_snippets: Optional[list[dict[str, Any]]],
+    screening_duration_ms: Optional[int] = None,
 ) -> dict[str, Any]:
     pool = await get_db_pool()
     snippets_json = json.dumps(retrieved_snippets) if retrieved_snippets is not None else None
+    args_base = (
+        candidate_id,
+        job_id,
+        score,
+        skill_match,
+        experience_match,
+        project_match,
+        semantic_match,
+        decision,
+        json.dumps(strengths),
+        json.dumps(missing_skills),
+        json.dumps(risk_flags),
+        reasoning,
+        snippets_json,
+    )
     async with pool.acquire() as conn:
-        row = await conn.fetchrow(
-            """
-            INSERT INTO candidate_screenings (
-                candidate_id, job_id, score, skill_match, experience_match, project_match,
-                semantic_match, decision, strengths, missing_skills, risk_flags, reasoning,
-                retrieved_snippets
-            ) VALUES (
-                $1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8,
-                $9::jsonb, $10::jsonb, $11::jsonb, $12, $13::jsonb
+        try:
+            row = await conn.fetchrow(
+                """
+                INSERT INTO candidate_screenings (
+                    candidate_id, job_id, score, skill_match, experience_match, project_match,
+                    semantic_match, decision, strengths, missing_skills, risk_flags, reasoning,
+                    retrieved_snippets, screening_duration_ms
+                ) VALUES (
+                    $1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8,
+                    $9::jsonb, $10::jsonb, $11::jsonb, $12, $13::jsonb, $14
+                )
+                ON CONFLICT (candidate_id, job_id) DO UPDATE SET
+                    score = EXCLUDED.score,
+                    skill_match = EXCLUDED.skill_match,
+                    experience_match = EXCLUDED.experience_match,
+                    project_match = EXCLUDED.project_match,
+                    semantic_match = EXCLUDED.semantic_match,
+                    decision = EXCLUDED.decision,
+                    strengths = EXCLUDED.strengths,
+                    missing_skills = EXCLUDED.missing_skills,
+                    risk_flags = EXCLUDED.risk_flags,
+                    reasoning = EXCLUDED.reasoning,
+                    retrieved_snippets = EXCLUDED.retrieved_snippets,
+                    screening_duration_ms = EXCLUDED.screening_duration_ms,
+                    updated_at = NOW()
+                RETURNING screening_id, candidate_id, job_id, score, skill_match,
+                          experience_match, project_match, semantic_match, decision,
+                          strengths, missing_skills, risk_flags, reasoning,
+                          retrieved_snippets, created_at, updated_at,
+                          screening_duration_ms
+                """,
+                *args_base,
+                screening_duration_ms,
             )
-            ON CONFLICT (candidate_id, job_id) DO UPDATE SET
-                score = EXCLUDED.score,
-                skill_match = EXCLUDED.skill_match,
-                experience_match = EXCLUDED.experience_match,
-                project_match = EXCLUDED.project_match,
-                semantic_match = EXCLUDED.semantic_match,
-                decision = EXCLUDED.decision,
-                strengths = EXCLUDED.strengths,
-                missing_skills = EXCLUDED.missing_skills,
-                risk_flags = EXCLUDED.risk_flags,
-                reasoning = EXCLUDED.reasoning,
-                retrieved_snippets = EXCLUDED.retrieved_snippets,
-                updated_at = NOW()
-            RETURNING screening_id, candidate_id, job_id, score, skill_match,
-                      experience_match, project_match, semantic_match, decision,
-                      strengths, missing_skills, risk_flags, reasoning,
-                      retrieved_snippets, created_at, updated_at
-            """,
-            candidate_id,
-            job_id,
-            score,
-            skill_match,
-            experience_match,
-            project_match,
-            semantic_match,
-            decision,
-            json.dumps(strengths),
-            json.dumps(missing_skills),
-            json.dumps(risk_flags),
-            reasoning,
-            snippets_json,
-        )
+        except asyncpg.exceptions.UndefinedColumnError:
+            row = await conn.fetchrow(
+                """
+                INSERT INTO candidate_screenings (
+                    candidate_id, job_id, score, skill_match, experience_match, project_match,
+                    semantic_match, decision, strengths, missing_skills, risk_flags, reasoning,
+                    retrieved_snippets
+                ) VALUES (
+                    $1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8,
+                    $9::jsonb, $10::jsonb, $11::jsonb, $12, $13::jsonb
+                )
+                ON CONFLICT (candidate_id, job_id) DO UPDATE SET
+                    score = EXCLUDED.score,
+                    skill_match = EXCLUDED.skill_match,
+                    experience_match = EXCLUDED.experience_match,
+                    project_match = EXCLUDED.project_match,
+                    semantic_match = EXCLUDED.semantic_match,
+                    decision = EXCLUDED.decision,
+                    strengths = EXCLUDED.strengths,
+                    missing_skills = EXCLUDED.missing_skills,
+                    risk_flags = EXCLUDED.risk_flags,
+                    reasoning = EXCLUDED.reasoning,
+                    retrieved_snippets = EXCLUDED.retrieved_snippets,
+                    updated_at = NOW()
+                RETURNING screening_id, candidate_id, job_id, score, skill_match,
+                          experience_match, project_match, semantic_match, decision,
+                          strengths, missing_skills, risk_flags, reasoning,
+                          retrieved_snippets, created_at, updated_at
+                """,
+                *args_base,
+            )
     if not row:
         raise RuntimeError("Upsert screening returned no row.")
     return _screening_row_to_dict(row)
+
+
+async def _update_screening_duration_ms(
+    candidate_id: str, job_id: str, duration_ms: int
+) -> None:
+    pool = await get_db_pool()
+    async with pool.acquire() as conn:
+        try:
+            await conn.execute(
+                """
+                UPDATE candidate_screenings
+                SET screening_duration_ms = $3
+                WHERE candidate_id = $1::uuid AND job_id = $2::uuid
+                """,
+                candidate_id,
+                job_id,
+                duration_ms,
+            )
+        except asyncpg.exceptions.UndefinedColumnError:
+            logger.warning(
+                "screening_duration_ms missing; apply migration 004_screening_duration_ms.sql"
+            )
 
 
 async def _extract_signals_with_gemini(
@@ -409,6 +522,8 @@ async def run_screening(
     if not job:
         raise ValueError(f"Job not found: {job_id}")
 
+    t0 = time.perf_counter()
+
     cand = await _fetch_candidate_row(candidate_id)
     if not cand:
         raise ValueError(f"Candidate not found: {candidate_id}")
@@ -475,16 +590,56 @@ async def run_screening(
             risk_flags=signals.risk_flags,
             reasoning=signals.reasoning,
             retrieved_snippets=snippets or None,
+            screening_duration_ms=None,
         )
     except asyncpg.exceptions.UndefinedTableError as e:
         raise ValueError(
             "Screening tables missing. Apply migrations 002_resume_screening.sql (and 003_pgvector_resume_chunks.sql for vector search)."
         ) from e
 
-    pipeline_note = await apply_screening_decision_to_pipeline(candidate_id, decision)
+    # Do not move pipeline or send mail on thin evidence (e.g. POST /candidates before PDF
+    # finishes); a second run with resume would otherwise send rejection then interview/screening.
+    pipeline_note: str | None = None
+    if limited_evidence:
+        pipeline_note = (
+            "Pipeline and candidate email unchanged: no resume or notes yet; "
+            "screening row saved. A full run after resume upload will update status when enabled."
+        )
+    else:
+        pipeline_note = await apply_screening_decision_to_pipeline(candidate_id, decision)
+
+    duration_ms = max(0, int((time.perf_counter() - t0) * 1000))
+    await _update_screening_duration_ms(candidate_id, job_id, duration_ms)
+    result = {
+        **result,
+        "screening_duration_ms": duration_ms,
+    }
+
     if pipeline_note:
         result = {**result, "pipeline_update_note": pipeline_note}
     return result
+
+
+async def screen_candidate_apply_background(
+    candidate_id: str,
+    job_id: str,
+    *,
+    force_refresh: bool = False,
+) -> None:
+    """
+    Best-effort screening after apply or resume update (HTTP BackgroundTasks or asyncio.create_task).
+    Respects screening_on_candidate_apply; logs and swallows errors.
+    """
+    if not settings.screening_on_candidate_apply:
+        return
+    try:
+        await run_screening(candidate_id, job_id, force_refresh=force_refresh)
+    except Exception:
+        logger.exception(
+            "screen_candidate_apply_background failed candidate_id=%s job_id=%s",
+            candidate_id,
+            job_id,
+        )
 
 
 async def rank_screenings_for_job(job_id: str, top_n: int = 10) -> list[dict[str, Any]]:
@@ -492,22 +647,41 @@ async def rank_screenings_for_job(job_id: str, top_n: int = 10) -> list[dict[str
     limit = max(1, min(top_n, 100))
     async with pool.acquire() as conn:
         try:
-            rows = await conn.fetch(
-                """
-                SELECT cs.screening_id, cs.candidate_id, c.name AS candidate_name,
-                       cs.job_id, cs.score, cs.skill_match, cs.experience_match,
-                       cs.project_match, cs.semantic_match, cs.decision,
-                       cs.strengths, cs.missing_skills, cs.risk_flags, cs.reasoning,
-                       cs.retrieved_snippets, cs.created_at, cs.updated_at
-                FROM candidate_screenings cs
-                INNER JOIN candidates c ON c.candidate_id = cs.candidate_id
-                WHERE cs.job_id = $1::uuid
-                ORDER BY cs.score DESC, cs.semantic_match DESC
-                LIMIT $2
-                """,
-                job_id,
-                limit,
-            )
+            try:
+                rows = await conn.fetch(
+                    """
+                    SELECT cs.screening_id, cs.candidate_id, c.name AS candidate_name,
+                           cs.job_id, cs.score, cs.skill_match, cs.experience_match,
+                           cs.project_match, cs.semantic_match, cs.decision,
+                           cs.strengths, cs.missing_skills, cs.risk_flags, cs.reasoning,
+                           cs.retrieved_snippets, cs.created_at, cs.updated_at,
+                           cs.screening_duration_ms
+                    FROM candidate_screenings cs
+                    INNER JOIN candidates c ON c.candidate_id = cs.candidate_id
+                    WHERE cs.job_id = $1::uuid
+                    ORDER BY cs.score DESC, cs.semantic_match DESC
+                    LIMIT $2
+                    """,
+                    job_id,
+                    limit,
+                )
+            except asyncpg.exceptions.UndefinedColumnError:
+                rows = await conn.fetch(
+                    """
+                    SELECT cs.screening_id, cs.candidate_id, c.name AS candidate_name,
+                           cs.job_id, cs.score, cs.skill_match, cs.experience_match,
+                           cs.project_match, cs.semantic_match, cs.decision,
+                           cs.strengths, cs.missing_skills, cs.risk_flags, cs.reasoning,
+                           cs.retrieved_snippets, cs.created_at, cs.updated_at
+                    FROM candidate_screenings cs
+                    INNER JOIN candidates c ON c.candidate_id = cs.candidate_id
+                    WHERE cs.job_id = $1::uuid
+                    ORDER BY cs.score DESC, cs.semantic_match DESC
+                    LIMIT $2
+                    """,
+                    job_id,
+                    limit,
+                )
         except asyncpg.exceptions.UndefinedTableError:
             return []
     out: list[dict[str, Any]] = []

@@ -10,7 +10,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="style.css?v=9">
+    <link rel="stylesheet" href="style.css?v=12">
 </head>
 <body>
     <!-- Sidebar Navigation -->
@@ -56,6 +56,12 @@
                     <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
                 </svg>
                 <span>Pipeline</span>
+            </button>
+            <button class="nav-item" data-view="analytics" id="nav-analytics">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>
+                </svg>
+                <span>Analytics</span>
             </button>
             <button class="nav-item" data-view="add-candidate" id="nav-add-candidate">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -150,8 +156,31 @@
                     Refresh
                 </button>
             </header>
-            <div class="card-grid" id="jobs-grid">
-                <div class="loading-state">Loading jobs...</div>
+            <div class="jobs-view-body">
+                <div id="jobs-list-state" class="jobs-list-state">
+                    <div class="card-grid" id="jobs-grid">
+                        <div class="loading-state">Loading jobs...</div>
+                    </div>
+                </div>
+                <div
+                    id="jobs-applicants-state"
+                    class="jobs-applicants-state is-hidden"
+                    aria-hidden="true"
+                >
+                    <div class="job-applicants-toolbar">
+                        <button type="button" class="btn btn-secondary" id="btn-job-applicants-back">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                                <path d="M19 12H5M12 19l-7-7 7-7"/>
+                            </svg>
+                            Back to jobs
+                        </button>
+                    </div>
+                    <div class="job-applicants-card">
+                        <h2 class="job-applicants-title" id="job-applicants-title">Applicants</h2>
+                        <p class="job-applicants-subtitle" id="job-applicants-subtitle"></p>
+                        <div id="job-applicants-content" class="job-applicants-content"></div>
+                    </div>
+                </div>
             </div>
         </section>
 
@@ -238,6 +267,7 @@
                             <button type="button" class="btn btn-primary" id="jd-btn-save">Save job to database</button>
                         </div>
                         <p class="form-feedback" id="jd-builder-feedback" role="status" aria-live="polite"></p>
+                        <div id="jd-bias-banner" class="jd-bias-banner is-hidden" role="region" aria-label="JD bias check results"></div>
                     </div>
                 </div>
             </div>
@@ -259,6 +289,48 @@
             </header>
             <div class="pipeline-content" id="pipeline-content">
                 <div class="loading-state">Loading pipeline...</div>
+            </div>
+        </section>
+
+        <!-- Analytics dashboard -->
+        <section class="view" id="view-analytics">
+            <header class="view-header">
+                <div>
+                    <h1>Analytics</h1>
+                    <p class="subtitle">Metrics, pipeline mix, screening scores, and AI reasoning—filter by job or view all roles.</p>
+                </div>
+                <button class="btn btn-primary" type="button" id="btn-refresh-analytics">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+                    </svg>
+                    Refresh
+                </button>
+            </header>
+            <div class="analytics-page">
+                <div class="analytics-toolbar card-form">
+                    <label class="analytics-job-label" for="dashboard-job-filter">Job</label>
+                    <select id="dashboard-job-filter" class="analytics-job-select">
+                        <option value="all">All jobs</option>
+                    </select>
+                </div>
+                <div id="analytics-metrics" class="analytics-metrics-grid"></div>
+                <div class="analytics-middle">
+                    <div class="analytics-chart-card card-form">
+                        <h3 class="analytics-card-title">Pipeline mix</h3>
+                        <p class="analytics-card-hint">Where candidates sit today (pipeline status).</p>
+                        <div class="analytics-donut-wrap">
+                            <canvas id="analytics-donut" aria-label="Pipeline status chart"></canvas>
+                        </div>
+                    </div>
+                    <div class="analytics-table-card card-form">
+                        <h3 class="analytics-card-title">Candidates (top 50 by score)</h3>
+                        <p class="analytics-card-hint">Screening decision + model reasoning; pipeline status for context.</p>
+                        <div class="analytics-table-scroll" id="analytics-table-container">
+                            <div class="loading-state">Load the view to fetch data.</div>
+                        </div>
+                    </div>
+                </div>
+                <div id="analytics-insights" class="analytics-insights"></div>
             </div>
         </section>
 
@@ -310,9 +382,21 @@
     </main>
 
     <aside class="quick-panel" id="quick-panel" aria-label="Quick actions">
-        <h3 class="quick-panel-title">Quick actions</h3>
-        <p class="quick-panel-sub">Start a task in chat or use tools</p>
-        <div class="quick-actions-root" id="quick-actions-root"></div>
+        <div class="quick-panel-header-row">
+            <button type="button" class="quick-panel-toggle-btn" id="quick-panel-toggle" aria-expanded="true" aria-controls="quick-panel-body" title="Hide quick actions panel">
+                <svg class="quick-panel-toggle-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <polyline points="9 18 15 12 9 6"/>
+                </svg>
+                <span class="sr-only">Toggle quick actions panel</span>
+            </button>
+            <div class="quick-panel-heading" id="quick-panel-heading">
+                <h3 class="quick-panel-title">Quick actions</h3>
+                <p class="quick-panel-sub">Start a task in chat or use tools</p>
+            </div>
+        </div>
+        <div class="quick-panel-body" id="quick-panel-body">
+            <div class="quick-actions-root" id="quick-actions-root"></div>
+        </div>
     </aside>
     </div>
 
@@ -378,7 +462,39 @@
                     </div>
                     <p class="form-hint" id="candidate-detail-resume-status" aria-live="polite"></p>
                 </div>
+                <div class="candidate-detail-screening" id="candidate-detail-screening" aria-labelledby="candidate-detail-screening-heading">
+                    <h3 class="candidate-detail-section-title" id="candidate-detail-screening-heading">How we scored this role</h3>
+                    <p class="candidate-detail-screening-empty" id="candidate-detail-screening-empty"></p>
+                    <div class="candidate-detail-screening-body is-hidden" id="candidate-detail-screening-body">
+                        <div class="screening-score-header">
+                            <span class="screening-score-big" id="candidate-detail-screening-score">—</span>
+                            <span id="candidate-detail-screening-decision" class="analytics-decision-pill none"></span>
+                            <span class="screening-updated" id="candidate-detail-screening-updated"></span>
+                        </div>
+                        <ul class="screening-breakdown-list" id="candidate-detail-screening-breakdown"></ul>
+                        <p class="screening-weights-note" id="candidate-detail-screening-weights"></p>
+                        <div class="screening-reasoning-block">
+                            <div class="screening-reasoning-label">Model summary</div>
+                            <div class="screening-reasoning-text" id="candidate-detail-screening-reasoning"></div>
+                        </div>
+                        <div class="screening-chip-groups">
+                            <div class="screening-chip-group is-hidden" id="candidate-detail-screening-strengths-wrap">
+                                <span class="screening-chip-group-label">Strengths</span>
+                                <div class="screening-chip-list" id="candidate-detail-screening-strengths"></div>
+                            </div>
+                            <div class="screening-chip-group is-hidden" id="candidate-detail-screening-gaps-wrap">
+                                <span class="screening-chip-group-label">Gaps</span>
+                                <div class="screening-chip-list" id="candidate-detail-screening-gaps"></div>
+                            </div>
+                            <div class="screening-chip-group is-hidden" id="candidate-detail-screening-risks-wrap">
+                                <span class="screening-chip-group-label">Risks</span>
+                                <div class="screening-chip-list" id="candidate-detail-screening-risks"></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
                 <div class="candidate-detail-readonly">
+                    <p><strong>Last screening time:</strong> <span id="candidate-detail-screening-duration">—</span></p>
                     <p><strong>Interview scheduled:</strong> <span id="candidate-detail-interview-flag"></span></p>
                     <p><strong>Interview time:</strong> <span id="candidate-detail-interview-when"></span></p>
                 </div>
@@ -391,6 +507,7 @@
     </dialog>
 
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-    <script src="app.js?v=18"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+    <script src="app.js?v=23"></script>
 </body>
 </html>

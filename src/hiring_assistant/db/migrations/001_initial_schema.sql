@@ -17,6 +17,12 @@ CREATE TABLE IF NOT EXISTS jobs (
     requirements  TEXT[],
     status        VARCHAR(50) DEFAULT 'open'
                   CHECK (status IN ('open', 'closed', 'draft', 'paused')),
+    bias_score    SMALLINT NOT NULL DEFAULT 0
+                  CHECK (bias_score >= 0 AND bias_score <= 100),
+    bias_detected BOOLEAN NOT NULL DEFAULT FALSE,
+    bias_flags    JSONB NOT NULL DEFAULT '[]'::jsonb,
+    bias_summary  TEXT,
+    bias_checked_at TIMESTAMPTZ,
     created_at    TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
     updated_at    TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
@@ -28,7 +34,7 @@ CREATE TABLE IF NOT EXISTS jobs (
 CREATE TABLE IF NOT EXISTS candidates (
     candidate_id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     name                  VARCHAR(255) NOT NULL,
-    email                 VARCHAR(255) UNIQUE NOT NULL,
+    email                 VARCHAR(255) NOT NULL,
     phone                 VARCHAR(20),
     job_id                UUID REFERENCES jobs(job_id) ON DELETE SET NULL,
     status                VARCHAR(50) DEFAULT 'Applied'

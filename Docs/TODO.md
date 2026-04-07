@@ -31,7 +31,15 @@ A calendar invite was sent to both Rachana (konikirachana@gmail.com) and Sanket.
 
 
 
-
-
 ## 6 April
 - Table candidate_screenings is not populated on local and cloud as well only on Mounika's local
+
+## 6th april
+NEW TODO:
+
+### 1. Show the reasoning live, not just the score, but why that score
+### 2. Bulk screening demo
+### 3. Bias detection flag
+### 4. Analytics dashboard
+### 5. Multi lingual JD support
+
