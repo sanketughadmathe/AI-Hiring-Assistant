@@ -76,6 +76,17 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+from fastapi import Request
+
+@app.middleware("http")
+async def add_no_cache_headers(request: Request, call_next):
+    """Prevent aggressive browser caching for API endpoints and static assets to avoid stale UI state."""
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    response.headers["Pragma"] = "no-cache"
+    response.headers["Expires"] = "0"
+    return response
+
 # Import routes after app definition
 from hiring_assistant.api import routes
 

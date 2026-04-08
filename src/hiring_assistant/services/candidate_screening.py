@@ -5,6 +5,7 @@ Uses pgvector retrieval snippets when available.
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import logging
 import time
@@ -450,11 +451,16 @@ async def _extract_signals_with_gemini(
     for i, (chunk, sim) in enumerate(retrieved_excerpts, start=1):
         excerpt_lines.append(f"[{i}] (similarity {sim:.3f}) {chunk[:800]}")
 
+    now = dt.datetime.now()
+    current_date_str = now.strftime("%d %B %Y")
+
     user_prompt = "\n".join(
         [
             "You evaluate a candidate against ONE job. Output JSON only per schema.",
+            f"Current Date: {current_date_str}",
             "Do not invent skills or employers not supported by the resume text.",
             "If evidence is thin, score conservatively and say so in reasoning.",
+            "IMPORTANT: Use the Current Date specifically to calculate years of experience correctly and to distinguish current from past or future roles.",
             "",
             "--- Job ---",
             job_text,

@@ -3,6 +3,7 @@ Candidate tools to manage candidates in AlloyDB.
 """
 
 import asyncio
+import re
 import datetime as dt
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -163,25 +164,97 @@ async def add_candidate(name: str, email: str, phone: Optional[str], job_id: str
     )
 
 
-def _format_job_details_block(
+def _format_job_details(
     job_description: Optional[str], job_requirements: Optional[List[str]]
-) -> str:
-    """Plain-text block with JD + requirements for interview invite emails."""
-    parts: list[str] = ["\n\n--- Job description ---\n"]
+) -> Tuple[str, str]:
+    """
+    Returns (plain_text, html) version of the job details block,
+    ensuring 'About Us' is at the top and formatting is clean.
+    """
     desc = (job_description or "").strip()
+    # Remove bracketed placeholders
+    desc = re.sub(r"\[.*?\]", "", desc).strip()
+
+    # Identify standard sections using common headers
+    # We look for headers like **About Us**, **The Role**, **Responsibilities** etc.
+    section_patterns = {
+        "about_us": [r"\*\*About\s+Us\*\*[:\s]*", r"About\s+the\s+Company[:\s]*"],
+        "role": [r"\*\*The\s+Role\*\*[:\s]*", r"\*\*About\s+the\s+role\*\*[:\s]*", r"Job\s+Overview[:\s]*"],
+        "responsibilities": [r"\*\*Responsibilities\*\*[:\s]*", r"\*\*What\s+you\s+will\s+do\*\*[:\s]*"],
+        "why_join_us": [r"\*\*Why\s+Join\s+Us\*\*[:\s]*", r"\*\*Benefits\*\*[:\s]*"]
+    }
+
+    sections: Dict[str, str] = {}
+    current_text = desc
+
+    # This is a naive but effective way to split if the text is well-structured with these headers.
+    # Otherwise we'll just treat it as one 'role' block.
+    
+    # We'll use the headers as split points
+    all_headers = []
+    for p_list in section_patterns.values():
+        all_headers.extend(p_list)
+    
+    combined_pattern = "|".join(f"({p})" for p in all_headers)
+    parts = re.split(combined_pattern, current_text, flags=re.IGNORECASE)
+    
+    # Re-assemble segments. This is a bit complex due to re.split behavior with groups.
+    # For now, let's keep it simpler: if no clear sections, treat whole thing as description.
+    
+    about_us_content = ""
+    # Try to find About Us specifically
+    for p in section_patterns["about_us"]:
+        m = re.search(fr"{p}(.*?)(?=\*\*|$)", current_text, re.DOTALL | re.IGNORECASE)
+        if m and m.group(1).strip():
+            about_us_content = m.group(1).strip()
+            # Remove this from the main description for reordering
+            desc = desc.replace(m.group(0) + m.group(1), "").strip()
+            break
+            
+    if not about_us_content:
+        about_us_content = settings.default_about_us
+
+    # Build Plain Text
+    plain_parts = ["\n--- Job Details ---"]
+    plain_parts.append(f"\nAbout Us:\n{about_us_content}")
     if desc:
-        parts.append(desc)
-    else:
-        parts.append(
-            "A detailed description is on file with our team; reply if you would like it resent."
-        )
+        plain_parts.append(f"\nPosition Details:\n{desc}")
+    
     reqs = job_requirements or []
-    non_empty = [str(r).strip() for r in reqs if r and str(r).strip()]
-    if non_empty:
-        parts.append("\n\nKey requirements:\n")
-        parts.extend(f"- {r}" for r in non_empty)
-    parts.append("\n")
-    return "".join(parts)
+    non_empty_reqs = [str(r).strip() for r in reqs if r and str(r).strip()]
+    if non_empty_reqs:
+        plain_parts.append("\nKey Requirements:")
+        plain_parts.extend(f"- {r}" for r in non_empty_reqs)
+    
+    # Build HTML
+    html_parts = [
+        "<div style='font-family: sans-serif; color: #334155; line-height: 1.6;'>",
+        "<hr style='border: 0; border-top: 1px solid #e2e8f0; margin: 20px 0;'>",
+        f"<h3 style='color: #0f172a; margin-top: 0;'>About Us</h3>",
+        f"<p style='margin-bottom: 20px;'>{about_us_content}</p>",
+    ]
+    
+    if desc:
+        # Simple markdown to HTML conversion for the description block
+        html_desc = desc.replace("\n", "<br>")
+        html_desc = re.sub(r"\*\*(.*?)\*\*", r"<strong>\1</strong>", html_desc)
+        html_desc = re.sub(r"^\*\s+(.*)$", r"<li>\1</li>", html_desc, flags=re.MULTILINE)
+        if "<li>" in html_desc:
+            # Wrap consecutive <li> into <ul> (simplified)
+            html_desc = re.sub(r"(<li>.*</li>)+", r"<ul style='margin-bottom: 20px;'>\g<0></ul>", html_desc, flags=re.DOTALL)
+
+        html_parts.append(f"<h3 style='color: #0f172a;'>The Role</h3>")
+        html_parts.append(f"<div style='margin-bottom: 20px;'>{html_desc}</div>")
+        
+    if non_empty_reqs:
+        html_parts.append(f"<h3 style='color: #0f172a;'>Key Requirements</h3>")
+        html_parts.append("<ul style='margin-bottom: 20px;'>")
+        html_parts.extend(f"<li>{r}</li>" for r in non_empty_reqs)
+        html_parts.append("</ul>")
+        
+    html_parts.append("</div>")
+
+    return "\n".join(plain_parts), "\n".join(html_parts)
 
 
 def _status_change_email(
@@ -191,59 +264,60 @@ def _status_change_email(
     *,
     job_description: Optional[str] = None,
     job_requirements: Optional[List[str]] = None,
-) -> Tuple[str, str, str]:
+) -> Tuple[str, str, str, str]:
     """
-    Build (communication_type, subject, body) for a pipeline status notification.
-    communication_type must match log_communication valid types.
+    Build (communication_type, subject, plain_body, html_body) for a pipeline status notification.
     """
     role = job_title or "the open position"
-    closing = "\n\nBest regards,\nThe Hiring Team"
+    plain_closing = "\n\nBest regards,\nThe Hiring Team"
+    html_closing = "<p style='margin-top: 30px;'>Best regards,<br><strong>The Hiring Team</strong></p>"
 
-    interview_body = (
-        f"Hi {name},\n\n"
-        f"Great news — your application for {role} has moved to the interview stage. "
-        f"We'll reach out shortly with scheduling details or next steps."
-        f"{_format_job_details_block(job_description, job_requirements)}"
-        f"{closing}"
-    )
+    # Format JD block (returns Tuple[plain, html])
+    jd_plain, jd_html = _format_job_details(job_description, job_requirements)
 
-    screening_body = (
-        f"Hi {name},\n\n"
-        f"Thank you for your interest. Your application for {role} is now under review by our team."
-        f"{_format_job_details_block(job_description, job_requirements)}"
-        f"{closing}"
-    )
+    def wrap_html(content: str) -> str:
+        return f"<div style='font-family: Arial, sans-serif; font-size: 16px; color: #334115; max-width: 600px;'>{content}{html_closing}</div>"
+
+    # Preparation for status-specific content
+    interview_text = f"Great news — your application for {role} has moved to the interview stage. We'll reach out shortly with scheduling details or next steps."
+    screening_text = f"Thank you for your interest. Your application for {role} is now under review by our team."
 
     templates = {
         "Applied": (
             "acknowledgement",
             f"Application update – {role}",
-            f"Hi {name},\n\nYour application for {role} is recorded as Applied. We'll keep you informed as we review your profile.{closing}",
+            f"Hi {name},\n\nYour application for {role} is recorded as Applied. We'll keep you informed as we review your profile.{plain_closing}",
+            wrap_html(f"<p>Hi {name},</p><p>Your application for <strong>{role}</strong> is recorded as <strong>Applied</strong>. We'll keep you informed as we review your profile.</p>")
         ),
         "Screening": (
             "follow_up",
             f"Update on your application – {role}",
-            screening_body,
+            f"Hi {name},\n\n{screening_text}{jd_plain}{plain_closing}",
+            wrap_html(f"<p>Hi {name},</p><p>{screening_text}</p>{jd_html}")
         ),
         "Interview": (
             "interview_invite",
             f"Next steps: Interview – {role}",
-            interview_body,
+            f"Hi {name},\n\n{interview_text}{jd_plain}{plain_closing}",
+            wrap_html(f"<p>Hi {name},</p><p>{interview_text}</p>{jd_html}")
         ),
         "Offer": (
             "offer",
             f"Update regarding {role}",
-            f"Hi {name},\n\nWe have an update on your application for {role}. Please watch for a separate message with offer details, or reply if you have questions.{closing}",
+            f"Hi {name},\n\nWe have an update on your application for {role}. Please watch for a separate message with offer details.{plain_closing}",
+            wrap_html(f"<p>Hi {name},</p><p>We have an update on your application for <strong>{role}</strong>. Please watch for a separate message with offer details, or reply if you have questions.</p>")
         ),
         "Hired": (
             "follow_up",
             f"Congratulations – {role}",
-            f"Hi {name},\n\nWe're pleased to confirm your status as Hired for {role}. Our team will follow up with onboarding information.{closing}",
+            f"Hi {name},\n\nWe're pleased to confirm your status as Hired for {role}. Our team will follow up with onboarding information.{plain_closing}",
+            wrap_html(f"<p>Hi {name},</p><p>We're pleased to confirm your status as <strong>Hired</strong> for <strong>{role}</strong>. Our team will follow up with onboarding information.</p>")
         ),
         "Rejected": (
             "rejection",
             f"Update on your application – {role}",
-            f"Hi {name},\n\nThank you for the time you invested in applying for {role}. After careful consideration, we will not be moving forward with your candidacy at this time.{closing}",
+            f"Hi {name},\n\nThank you for the time you invested in applying for {role}. After careful consideration, we will not be moving forward with your candidacy at this time.{plain_closing}",
+            wrap_html(f"<p>Hi {name},</p><p>Thank you for the time you invested in applying for <strong>{role}</strong>.</p><p>After careful consideration, we will not be moving forward with your candidacy at this time.</p>")
         ),
     }
     return templates[new_status]
@@ -310,7 +384,7 @@ async def update_status(
                     job_description = jrow["description"]
                     job_requirements = jrow["requirements"]
 
-        comm_type, subject, body = _status_change_email(
+        comm_type, subject, body, html_body = _status_change_email(
             name,
             job_title,
             new_status,
@@ -319,7 +393,7 @@ async def update_status(
         )
         email_note = ""
         try:
-            await asyncio.to_thread(send_gmail_message, email, subject, body)
+            await asyncio.to_thread(send_gmail_message, email, subject, body, html_body=html_body)
             await log_communication(candidate_id, comm_type, subject, body)
             email_note = f" A notification email was sent to {email}."
         except Exception as exc:
