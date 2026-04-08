@@ -14,6 +14,7 @@ from google.genai import types
 from pydantic import BaseModel, Field, field_validator
 
 from hiring_assistant.config import settings
+from hiring_assistant.integrations.genai_client import get_genai_client
 
 logger = logging.getLogger(__name__)
 
@@ -126,11 +127,7 @@ Job description:
 """
 
     # If key is empty, Client attempts to use Vertex AI settings + ADC.
-    client = genai.Client(
-        api_key=key or None,
-        project=settings.gcp_project_id or None,
-        location=settings.gcp_region or None,
-    )
+    client = get_genai_client()
     config = types.GenerateContentConfig(
         temperature=0.2,
         response_mime_type="application/json",
