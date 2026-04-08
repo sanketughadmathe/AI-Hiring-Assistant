@@ -43,3 +43,8 @@ NEW TODO:
 ### 4. Analytics dashboard
 ### 5. Multi lingual JD support
 
+
+
+### Responsive UI
+### Guardrails for AI responses
+### Deafult should be light mode or dark mode based on system preference

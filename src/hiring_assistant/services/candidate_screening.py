@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 
 from hiring_assistant.config import settings
 from hiring_assistant.db.connection import get_db_pool
+from hiring_assistant.integrations.genai_client import get_genai_client
 from hiring_assistant.services.resume_embeddings import (
     embed_query_text,
     reindex_candidate_resume,
@@ -480,11 +481,7 @@ async def _extract_signals_with_gemini(
     )
 
     # If key is empty, Client attempts to use Vertex AI settings + ADC.
-    client = genai.Client(
-        api_key=key or None,
-        project=settings.gcp_project_id or None,
-        location=settings.gcp_region or None,
-    )
+    client = get_genai_client()
     config = types.GenerateContentConfig(
         temperature=0.2,
         response_mime_type="application/json",

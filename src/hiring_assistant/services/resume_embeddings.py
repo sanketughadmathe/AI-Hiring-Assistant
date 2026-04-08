@@ -14,6 +14,7 @@ from google.genai import types
 
 from hiring_assistant.config import settings
 from hiring_assistant.db.connection import get_db_pool
+from hiring_assistant.integrations.genai_client import get_genai_client
 
 logger = logging.getLogger(__name__)
 
@@ -109,11 +110,7 @@ async def embed_query_text(text: str) -> list[float]:
     """Single query embedding (job text) for retrieval."""
     key = (settings.google_api_key or "").strip()
     # If key is empty, Client attempts to use Vertex AI settings + ADC.
-    client = genai.Client(
-        api_key=key or None,
-        project=settings.gcp_project_id or None,
-        location=settings.gcp_region or None,
-    )
+    client = get_genai_client()
     try:
         resp = await client.aio.models.embed_content(
             model=settings.embedding_model,
@@ -196,11 +193,7 @@ async def reindex_candidate_resume(candidate_id: str) -> None:
 
         key = (settings.google_api_key or "").strip()
         # If key is empty, Client attempts to use Vertex AI settings + ADC.
-        client = genai.Client(
-            api_key=key or None,
-            project=settings.gcp_project_id or None,
-            location=settings.gcp_region or None,
-        )
+        client = get_genai_client()
         batch_size = 16
         for start in range(0, len(pieces), batch_size):
             batch = pieces[start : start + batch_size]
