@@ -220,3 +220,7 @@ service-account-key.json
 *-credentials.json
 credentials.json
 token.json
+credentials copy.json
+credentials_old.json
+token copy.json
+token_old.json
