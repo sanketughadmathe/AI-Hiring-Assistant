@@ -85,6 +85,8 @@ docker compose up -d
 #   for f in src/hiring_assistant/db/migrations/*.sql; do psql "postgresql://postgres:postgres@host.docker.internal:5432/hiring_assistant" -f "$f"; done
 # Load sample jobs/candidates (optional):
 #   DATABASE_URL=postgresql://postgres:postgres@localhost:5432/hiring_assistant PYTHONPATH=src uv run python -m hiring_assistant.db.seed
+
+docker build -t hiring-assistant:latest .
 docker run --rm -p 8000:8080 \
   -e DATABASE_URL="postgresql://postgres:postgres@host.docker.internal:5432/hiring_assistant" \
   -e GOOGLE_API_KEY="$(grep GOOGLE_API_KEY .env | cut -d= -f2)" \
