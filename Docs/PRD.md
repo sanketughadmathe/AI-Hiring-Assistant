@@ -14,15 +14,19 @@ AI Hiring Assistant is a multi-agent AI system built on Google ADK and Gemini 2.
 
 ## 2. Problem Statement
 
-Hiring is one of the most time-consuming and coordination-heavy processes in any organisation. Recruiters and hiring managers spend hours drafting job descriptions, scheduling interviews, sending follow-up emails, and manually tracking candidate status — all across disconnected tools.
+Recruitment in small to mid-sized organizations is a **fragmented, time-intensive, and bias-prone process**. Recruiters manually draft job descriptions (often with unintentional bias), spend 15–30 minutes screening each resume with no consistent framework, coordinate interviews through 5–10 email exchanges, and track candidates across disconnected spreadsheets, calendars, and inboxes — resulting in slow hiring cycles, poor candidate experience, recruiter burnout, and zero data-driven insights.
 
 This leads to:
-- Slow hiring cycles due to back-and-forth scheduling and manual follow-ups
-- Poor candidate experience from delayed responses and missed communications
-- Recruiter burnout from repetitive administrative tasks
-- No single source of truth for candidate status and pipeline visibility
+- **Biased job descriptions** — JDs are written with unintentional gender, age, or cultural bias, discouraging diverse applicants before they even apply
+- **Resume overload** — No consistent scoring framework; each resume takes 15–30 minutes to manually evaluate
+- **Black-box screening** — Existing AI tools produce opaque "fit scores" with no explanation, making it impossible to justify decisions to hiring managers
+- **Fragmented tools** — Candidate data in spreadsheets, emails in Gmail, interviews in Calendar, notes in Slack — no single source of truth
+- **Scheduling friction** — Interview scheduling involves multiple email exchanges, manual Google Meet link creation, and no conflict detection
+- **Delayed communication** — Candidates wait hours to days for acknowledgements, status updates, or rejections — damaging employer brand
 
-**Target users:** Small to mid-sized startups and tech teams without dedicated ATS tooling.
+Existing solutions either cost **$5,000–$50,000/year** (Greenhouse, Lever) with rigid workflows, or rely on generic AI chatbots that lack database persistence, tool integration, and explainability. There is no affordable, conversational, end-to-end hiring platform that combines AI-powered screening with transparent scoring, bias-free JD creation, and native Google Workspace integration — all from a single interface.
+
+**Target users:** Small to mid-sized startups and tech teams (5–200 employees) without dedicated ATS tooling.
 
 ---
 
