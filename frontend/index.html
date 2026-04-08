@@ -10,7 +10,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="style.css?v=12">
+    <link rel="stylesheet" href="style.css?v=16">
 </head>
 <body>
     <!-- Sidebar Navigation -->
@@ -506,8 +506,32 @@
         </div>
     </dialog>
 
+    <dialog id="confirm-dialog" class="confirm-dialog-box">
+        <div class="confirm-card">
+            <div class="confirm-header">
+                <div class="confirm-image">
+                    <svg aria-hidden="true" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24" fill="none">
+                        <path
+                            d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z"
+                            stroke-linejoin="round" stroke-linecap="round"></path>
+                    </svg>
+                </div>
+                <div class="confirm-content">
+                    <span class="confirm-title">Please Confirm</span>
+                    <p class="confirm-message" id="confirm-dialog-message">
+                        Are you sure you want to proceed?
+                    </p>
+                </div>
+                <div class="confirm-actions">
+                    <button class="confirm-desactivate" type="button" id="confirm-dialog-btn-ok">Confirm</button>
+                    <button class="confirm-cancel" type="button" id="confirm-dialog-btn-cancel">Cancel</button>
+                </div>
+            </div>
+        </div>
+    </dialog>
+
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
-    <script src="app.js?v=23"></script>
+    <script src="app.js?v=24"></script>
 </body>
 </html>

@@ -1689,13 +1689,58 @@ async function saveCandidateDetailFromDialog() {
     }
 }
 
+/**
+ * Async custom confirm dialog
+ */
+function showConfirmDialog(message) {
+    return new Promise((resolve) => {
+        const dlg = document.getElementById("confirm-dialog");
+        const msgEl = document.getElementById("confirm-dialog-message");
+        const btnOk = document.getElementById("confirm-dialog-btn-ok");
+        const btnCancel = document.getElementById("confirm-dialog-btn-cancel");
+        
+        if (!dlg) return resolve(confirm(message)); // Fallback
+
+        msgEl.textContent = message;
+
+        const handleOk = () => {
+            cleanup();
+            resolve(true);
+        };
+
+        const handleCancel = () => {
+            cleanup();
+            resolve(false);
+        };
+
+        const handleBackdropClick = (e) => {
+            if (e.target === dlg) {
+                cleanup();
+                resolve(false);
+            }
+        };
+
+        const cleanup = () => {
+            btnOk.removeEventListener("click", handleOk);
+            btnCancel.removeEventListener("click", handleCancel);
+            dlg.removeEventListener("click", handleBackdropClick);
+            dlg.close();
+        };
+
+        btnOk.addEventListener("click", handleOk);
+        btnCancel.addEventListener("click", handleCancel);
+        dlg.addEventListener("click", handleBackdropClick);
+
+        dlg.showModal();
+    });
+}
+
 async function deleteJob(jobId, title) {
     const label = title || jobId;
-    if (
-        !confirm(
-            `Delete job "${label}"?\n\nCandidates linked to this role keep their profile; the job link on their record is cleared.`
-        )
-    ) {
+    const confirmed = await showConfirmDialog(
+        `Delete job "${label}"?\n\nCandidates linked to this role keep their profile; the job link on their record is cleared.`
+    );
+    if (!confirmed) {
         return;
     }
     try {
@@ -1797,11 +1842,10 @@ async function loadJobs() {
 // =============================================================================
 
 async function deletePipelineCandidate(candidateId, afterDelete) {
-    if (
-        !confirm(
-            "Permanently delete this candidate? Their email and interview history rows for this profile are removed as well."
-        )
-    ) {
+    const confirmed = await showConfirmDialog(
+        "Permanently delete this candidate? Their email and interview history rows for this profile are removed as well."
+    );
+    if (!confirmed) {
         return;
     }
     try {
