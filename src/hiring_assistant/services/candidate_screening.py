@@ -444,8 +444,7 @@ async def _extract_signals_with_gemini(
     candidate_name: str,
 ) -> ScreeningSignals:
     key = (settings.google_api_key or "").strip()
-    if not key:
-        raise ValueError("GOOGLE_API_KEY is not set; cannot run screening.")
+    # On Google Cloud, genai.Client can use the service account if api_key is None.
 
     excerpt_lines: list[str] = []
     for i, (chunk, sim) in enumerate(retrieved_excerpts, start=1):
@@ -480,7 +479,12 @@ async def _extract_signals_with_gemini(
         ]
     )
 
-    client = genai.Client(api_key=key)
+    # If key is empty, Client attempts to use Vertex AI settings + ADC.
+    client = genai.Client(
+        api_key=key or None,
+        project=settings.gcp_project_id or None,
+        location=settings.gcp_region or None,
+    )
     config = types.GenerateContentConfig(
         temperature=0.2,
         response_mime_type="application/json",

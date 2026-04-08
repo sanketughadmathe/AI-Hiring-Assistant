@@ -96,8 +96,7 @@ async def analyze_jd_bias(jd_text: str) -> JdBiasResult:
     Call Gemini with structured JSON. Raises on hard failures; callers can catch and use neutral_bias_result.
     """
     key = (settings.google_api_key or "").strip()
-    if not key:
-        raise ValueError("GOOGLE_API_KEY is not set; cannot analyze JD bias.")
+    # On Google Cloud, genai.Client can use the service account if api_key is None.
 
     text = (jd_text or "").strip()
     if not text:
@@ -126,7 +125,12 @@ Job description:
 {text}
 """
 
-    client = genai.Client(api_key=key)
+    # If key is empty, Client attempts to use Vertex AI settings + ADC.
+    client = genai.Client(
+        api_key=key or None,
+        project=settings.gcp_project_id or None,
+        location=settings.gcp_region or None,
+    )
     config = types.GenerateContentConfig(
         temperature=0.2,
         response_mime_type="application/json",
@@ -170,8 +174,7 @@ async def analyze_jd_bias_safe(jd_text: str) -> tuple[JdBiasResult, dt.datetime 
     """
     now = dt.datetime.now(dt.UTC)
     key = (settings.google_api_key or "").strip()
-    if not key:
-        return neutral_bias_result("Bias check skipped (no API key)."), now
+    # Safe methods continue to attempt analysis; genai will fail later if no ADC/key found.
 
     text = (jd_text or "").strip()
     if not text:
