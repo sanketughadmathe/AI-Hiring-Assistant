@@ -18,6 +18,12 @@ dependencies = [
     "sqlalchemy[asyncio]>=2.0.48",
 ]
 
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.uv.sources]
+ai-hiring-assistant = { workspace = true }
+
 [dependency-groups]
 dev = [
     "pytest>=9.0.2",
