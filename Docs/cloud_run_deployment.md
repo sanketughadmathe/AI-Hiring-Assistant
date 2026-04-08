@@ -44,6 +44,7 @@ Your local setup spins up PostgreSQL using Docker Compose. In the cloud, you wil
 
 1. **Database Setup (AlloyDB)**: Please refer entirely to `Docs/alloydb_setup.md` to create your AlloyDB cluster, user, and public/private IP addresses.
 2. **Database URL**: Once set up according to that guide, obtain your Private `DATABASE_URL` string (e.g., `postgresql://postgres:password@<PRIVATE_IP>:5432/hiring_assistant`).
+3. **Gemini API Key (Optional)**: If you prefer using an API key instead of Vertex AI's default credentials, have your `GOOGLE_API_KEY` ready.
 
 ## 3. Deploying to Cloud Run
 
@@ -54,13 +55,15 @@ gcloud run deploy hiring-assistant \
   --source . \
   --region us-central1 \
   --allow-unauthenticated \
-  --set-env-vars DATABASE_URL="postgresql://user:pass@/dbname"
+  --set-env-vars DATABASE_URL="postgresql://user:pass@/dbname",GOOGLE_API_KEY="your-api-key-here"
 ```
 
 ### What happens here?
 - `--source .`: Instructs Cloud Build to use Buildpacks to generate a container image directly from your source directory.
 - `--allow-unauthenticated`: Makes the endpoint publicly accessible.
-- `--set-env-vars`: Injects your production variables securely.
+- `--set-env-vars`: Injects your production variables. 
+  - `DATABASE_URL`: Required for AlloyDB connection.
+  - `GOOGLE_API_KEY`: Optional on Google Cloud. If omitted, the app will attempt to use Vertex AI with the service account's default credentials (requires `Vertex AI User` role).
 
 ## 4. Notes on Google Workspace Credentials
 

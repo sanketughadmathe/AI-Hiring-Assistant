@@ -75,8 +75,7 @@ async def _embed_batch(client: genai.Client, texts: list[str]) -> list[list[floa
     if not texts:
         return []
     key = (settings.google_api_key or "").strip()
-    if not key:
-        raise ValueError("GOOGLE_API_KEY is not set; cannot embed text.")
+    # On Google Cloud, genai.Client can use the service account if api_key is None.
 
     try:
         resp = await client.aio.models.embed_content(
@@ -109,9 +108,12 @@ async def _embed_batch(client: genai.Client, texts: list[str]) -> list[list[floa
 async def embed_query_text(text: str) -> list[float]:
     """Single query embedding (job text) for retrieval."""
     key = (settings.google_api_key or "").strip()
-    if not key:
-        raise ValueError("GOOGLE_API_KEY is not set; cannot embed query.")
-    client = genai.Client(api_key=key)
+    # If key is empty, Client attempts to use Vertex AI settings + ADC.
+    client = genai.Client(
+        api_key=key or None,
+        project=settings.gcp_project_id or None,
+        location=settings.gcp_region or None,
+    )
     try:
         resp = await client.aio.models.embed_content(
             model=settings.embedding_model,
@@ -193,11 +195,12 @@ async def reindex_candidate_resume(candidate_id: str) -> None:
             return
 
         key = (settings.google_api_key or "").strip()
-        if not key:
-            logger.warning("reindex_candidate_resume: GOOGLE_API_KEY missing; skipping embeds.")
-            return
-
-        client = genai.Client(api_key=key)
+        # If key is empty, Client attempts to use Vertex AI settings + ADC.
+        client = genai.Client(
+            api_key=key or None,
+            project=settings.gcp_project_id or None,
+            location=settings.gcp_region or None,
+        )
         batch_size = 16
         for start in range(0, len(pieces), batch_size):
             batch = pieces[start : start + batch_size]

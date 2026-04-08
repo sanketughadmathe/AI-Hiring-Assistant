@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     gcp_region: str = "us-central1"
 
     # --- Gemini / Vertex AI ---
+    # Optional on Google Cloud (uses Vertex AI + ADC if empty).
+    # Required for local development if not using local ADC.
     google_api_key: str = ""
 
     # --- Database (AlloyDB) ---

@@ -52,8 +52,7 @@ async def polish_jd(
     or unparseable model output.
     """
     key = (settings.google_api_key or "").strip()
-    if not key:
-        raise ValueError("GOOGLE_API_KEY is not set; cannot polish JD.")
+    # On Google Cloud, genai.Client can use the service account if api_key is None.
 
     user_lines = [
         "Refine the following into one compelling, inclusive job posting.",
@@ -84,7 +83,12 @@ async def polish_jd(
     )
     prompt = "\n".join(user_lines)
 
-    client = genai.Client(api_key=key)
+    # If key is empty, Client attempts to use Vertex AI settings + ADC.
+    client = genai.Client(
+        api_key=key or None,
+        project=settings.gcp_project_id or None,
+        location=settings.gcp_region or None,
+    )
     config = types.GenerateContentConfig(
         temperature=0.6,
         response_mime_type="application/json",
