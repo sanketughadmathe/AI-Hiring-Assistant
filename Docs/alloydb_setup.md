@@ -109,23 +109,25 @@ Then run:
 CREATE DATABASE hiring_assistant;
 ```
 
-### 4.3 — Run Schema Migration
+### 4.3 — Run Schema Migrations
 
-Connect to the new database and run the migration:
+Connect to the new database and run the migrations:
 
 ```bash
 # Connect to hiring_assistant database
 psql "host=<PUBLIC_IP> port=5432 user=postgres password=<PASSWORD> dbname=hiring_assistant sslmode=require"
 ```
 
-Then paste the contents of [`src/hiring_assistant/db/migrations/001_initial_schema.sql`](../src/hiring_assistant/db/migrations/001_initial_schema.sql)
+Then paste the contents of `src/hiring_assistant/db/migrations/*.sql` sequentially.
 
-Or run it directly:
+Or run them directly via bash loop:
 
 ```bash
-psql "host=<PUBLIC_IP> port=5432 user=postgres password=<PASSWORD> dbname=hiring_assistant sslmode=require" \
-  -f src/hiring_assistant/db/migrations/001_initial_schema.sql
+for f in src/hiring_assistant/db/migrations/*.sql; do 
+  psql "host=<PUBLIC_IP> port=5432 user=postgres password=<PASSWORD> dbname=hiring_assistant sslmode=require" -f "$f"
+done
 ```
+
 
 ### 4.4 — Update Your `.env` File
 

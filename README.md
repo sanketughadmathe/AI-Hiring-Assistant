@@ -81,8 +81,8 @@ Compose publishes Postgres on **host port 5432** (see `docker-compose.yml`). Sto
 
 ```bash
 docker compose up -d
-# Apply 002 (+ 003 if needed) if the volume was created before those files existed:
-#   ./scripts/apply_screening_migration.sh
+# Apply any newly added migrations (002 to 006) if your database volume was created before they existed:
+#   for f in src/hiring_assistant/db/migrations/*.sql; do psql "postgresql://postgres:postgres@host.docker.internal:5432/hiring_assistant" -f "$f"; done
 # Load sample jobs/candidates (optional):
 #   DATABASE_URL=postgresql://postgres:postgres@localhost:5432/hiring_assistant PYTHONPATH=src uv run python -m hiring_assistant.db.seed
 docker run --rm -p 8000:8080 \

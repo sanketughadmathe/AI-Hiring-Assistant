@@ -43,6 +43,14 @@ class Settings(BaseSettings):
     app_env: str = "development"
     log_level: str = "INFO"
 
+    # Fallback company description for candidate emails if none provided in JD
+    default_about_us: str = (
+        "We are a forward-thinking technology company dedicated to revolutionizing the "
+        "recruitment landscape through advanced AI and Large Language Models. We foster "
+        "a culture of innovation, technical excellence, and collaboration to build tools "
+        "that empower both recruiters and candidates."
+    )
+
     # --- Resume embeddings (Google GenAI) + pgvector dimension ---
     # Use gemini-embedding-001 + output_dimensionality (see resume_embeddings.py).
     # Override with EMBEDDING_MODEL if needed; must match vector(dim) in 003_pgvector_resume_chunks.sql.

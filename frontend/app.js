@@ -104,6 +104,48 @@ const JD_SKILL_BANK = [
     "TensorFlow",
 ];
 
+// =============================================================================
+// Toast Notifications
+// =============================================================================
+
+function showToast(message, type = "success", duration = 5000) {
+    const container = document.getElementById("toast-container");
+    if (!container) return;
+
+    const toast = document.createElement("li");
+    toast.className = `toast ${type}`;
+
+    const iconMap = {
+        success: "fa-circle-check",
+        error: "fa-circle-xmark",
+        warning: "fa-triangle-exclamation",
+        info: "fa-circle-info",
+    };
+    const icon = iconMap[type] || iconMap.info;
+
+    toast.innerHTML = `
+        <div class="column">
+            <i class="fa-solid ${icon}"></i>
+            <span>${escapeHtml(message)}</span>
+        </div>
+        <i class="fa-solid fa-xmark"></i>
+    `;
+    container.appendChild(toast);
+
+    const removeToast = (el) => {
+        el.classList.add("hide");
+        if (el.timeoutId) clearTimeout(el.timeoutId);
+        setTimeout(() => el.remove(), 400); // Wait for hide animation
+    };
+
+    // Close button
+    toast.querySelector(".fa-xmark").addEventListener("click", () => removeToast(toast));
+
+    // Auto remove
+    toast.timeoutId = setTimeout(() => removeToast(toast), duration);
+}
+
+
 const JD_SENIORITY_LABELS = {
     junior: "Junior",
     mid: "Mid-level",
@@ -678,25 +720,25 @@ function setupCandidateForm() {
                 feedback.classList.add("error");
                 return;
             }
-            let msg = `${data.message} Open Pipeline to see them. ID: ${data.candidate_id}. Automatic screening runs in the background.`;
+            const candidateName = body.full_name || "New candidate";
+            let displayMsg = `Success! Candidate '${candidateName}' added. Automatic screening is now running in the background.`;
+            
             if (resumeFile && data.candidate_id) {
-                feedback.textContent = `${msg} Uploading resume…`;
+                feedback.textContent = `Uploading resume for ${candidateName}…`;
                 feedback.classList.add("success");
                 const up = await postResumePdfForCandidate(data.candidate_id, resumeFile);
                 if (!up.ok) {
-                    feedback.textContent = `${msg} Resume upload failed: ${formatApiDetail(up.data.detail) || "error"}`;
+                    feedback.textContent = `Candidate added, but resume upload failed: ${formatApiDetail(up.data.detail) || "error"}`;
                     feedback.classList.add("error");
                     form.reset();
                     loadAddCandidateForm();
                     return;
                 }
-                const n =
-                    typeof up.data.extracted_chars === "number" ? up.data.extracted_chars : 0;
-                msg += ` Resume saved (${n.toLocaleString()} characters extracted); vector reindex queued.`;
             }
-            feedback.textContent = msg;
+            feedback.textContent = displayMsg;
             feedback.classList.remove("error");
             feedback.classList.add("success");
+            showToast(displayMsg, "success");
             form.reset();
             loadAddCandidateForm();
             loadPipeline();
@@ -1034,13 +1076,16 @@ async function jdSaveJob() {
             return;
         }
         renderJdBiasBannerFromSaveResponse(data);
+        const successMsg = `${data.message} Job ID: ${data.job_id}.`;
         jdFeedback(
-            `${data.message} Job ID: ${data.job_id}. Open the Jobs tab to manage status.`,
+            `${successMsg} Open the Jobs tab to manage status.`,
             "success"
         );
+        showToast(successMsg, "success");
         resetJdBuilderForm();
     } catch (err) {
         jdFeedback(err.message || "Network error", "error");
+        showToast(err.message || "Network error", "error");
     } finally {
         if (btn) {
             btn.disabled = false;
@@ -1747,9 +1792,10 @@ async function deleteJob(jobId, title) {
         const res = await fetch(`${API_BASE}/jobs/${jobId}`, { method: "DELETE" });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-            alert(formatApiDetail(data.detail) || "Delete failed");
+            showToast(formatApiDetail(data.detail) || "Delete failed", "error");
             return;
         }
+        showToast("Job removed successfully.", "error");
         loadJobs();
     } catch (err) {
         alert(err.message || "Delete failed");
@@ -1852,9 +1898,10 @@ async function deletePipelineCandidate(candidateId, afterDelete) {
         const res = await fetch(`${API_BASE}/candidates/${candidateId}`, { method: "DELETE" });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-            alert(formatApiDetail(data.detail) || "Delete failed");
+            showToast(formatApiDetail(data.detail) || "Delete failed", "error");
             return;
         }
+        showToast("Candidate deleted successfully.", "error");
         if (typeof afterDelete === "function") {
             afterDelete();
         } else {

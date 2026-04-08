@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import os
 from email.message import EmailMessage
+from typing import Optional
 
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
@@ -37,13 +38,16 @@ def get_google_workspace_credentials() -> Credentials:
     return creds
 
 
-def send_gmail_message(to: str, subject: str, body: str) -> str:
-    """Send a plain-text email via Gmail API. Returns a short success string."""
+def send_gmail_message(to: str, subject: str, body: str, html_body: Optional[str] = None) -> str:
+    """Send an email via Gmail API. Supports optional HTML content."""
     creds = get_google_workspace_credentials()
     service = build("gmail", "v1", credentials=creds)
 
     message = EmailMessage()
     message.set_content(body)
+    if html_body:
+        message.add_alternative(html_body, subtype="html")
+        
     message["To"] = to
     message["From"] = "me"
     message["Subject"] = subject
