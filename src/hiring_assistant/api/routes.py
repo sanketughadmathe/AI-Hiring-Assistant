@@ -796,7 +796,11 @@ async def create_candidate(
         cid = await insert_candidate_record(
             name_clean, email_norm, phone_store, req.job_id
         )
-    except ValueError:
+    except ValueError as e:
+        if str(e) == "candidate_already_exists":
+            raise HTTPException(
+                status_code=400, detail="Candidate already exists."
+            ) from e
         raise HTTPException(
             status_code=400, detail="Invalid job_id: no matching job."
         ) from None

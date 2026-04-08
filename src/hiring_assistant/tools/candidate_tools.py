@@ -82,18 +82,21 @@ async def insert_candidate_record(
         )
         if not job_ok:
             raise ValueError("invalid_job_id")
-        row = await conn.fetchrow(
-            """
-            INSERT INTO candidates (name, email, phone, job_id, status)
-            VALUES ($1, $2, $3, $4::uuid, 'Applied')
-            RETURNING candidate_id
-            """,
-            name,
-            email,
-            phone,
-            job_id,
-        )
-        return row["candidate_id"]
+        try:
+            row = await conn.fetchrow(
+                """
+                INSERT INTO candidates (name, email, phone, job_id, status)
+                VALUES ($1, $2, $3, $4::uuid, 'Applied')
+                RETURNING candidate_id
+                """,
+                name,
+                email,
+                phone,
+                job_id,
+            )
+            return row["candidate_id"]
+        except asyncpg.exceptions.UniqueViolationError:
+            raise ValueError("candidate_already_exists")
 
 
 async def delete_candidate_record(candidate_id: str) -> bool:
@@ -143,7 +146,9 @@ async def add_candidate(name: str, email: str, phone: Optional[str], job_id: str
 
     try:
         cid = await insert_candidate_record(name_clean, email_norm, phone_store, job_id)
-    except ValueError:
+    except ValueError as e:
+        if str(e) == "candidate_already_exists":
+            return f"Error: Candidate with email '{email_norm}' already exists."
         return "Error: No job found with that job ID."
 
     import asyncio
@@ -235,13 +240,51 @@ def _format_job_details(
     ]
     
     if desc:
-        # Simple markdown to HTML conversion for the description block
-        html_desc = desc.replace("\n", "<br>")
+        # Improved markdown-to-HTML conversion
+        html_desc = desc
+        # Headers: ## Title
+        html_desc = re.sub(r"^##\s+(.*)$", r"<h4 style='color: #334155; margin: 20px 0 10px 0;'>\1</h4>", html_desc, flags=re.MULTILINE)
+        # Headers: ### Title
+        html_desc = re.sub(r"^###\s+(.*)$", r"<h5 style='color: #475569; margin: 15px 0 5px 0;'>\1</h5>", html_desc, flags=re.MULTILINE)
+        
+        # Bold: **text**
         html_desc = re.sub(r"\*\*(.*?)\*\*", r"<strong>\1</strong>", html_desc)
-        html_desc = re.sub(r"^\*\s+(.*)$", r"<li>\1</li>", html_desc, flags=re.MULTILINE)
-        if "<li>" in html_desc:
-            # Wrap consecutive <li> into <ul> (simplified)
-            html_desc = re.sub(r"(<li>.*</li>)+", r"<ul style='margin-bottom: 20px;'>\g<0></ul>", html_desc, flags=re.DOTALL)
+        # Bullets: * text or - text
+        html_desc = re.sub(r"^[*-]\s+(.*)$", r"<li>\1</li>", html_desc, flags=re.MULTILINE)
+        
+        # Structure the content into paragraphs and lists
+        lines = html_desc.split("\n")
+        processed_lines = []
+        in_list = False
+        
+        for line in lines:
+            line = line.strip()
+            if not line:
+                if in_list:
+                    processed_lines.append("</ul>")
+                    in_list = False
+                continue
+                
+            if line.startswith("<li>"):
+                if not in_list:
+                    processed_lines.append("<ul style='margin-bottom: 20px;'>")
+                    in_list = True
+                processed_lines.append(line)
+            else:
+                if in_list:
+                    processed_lines.append("</ul>")
+                    in_list = False
+                
+                if line.startswith("<h"):
+                    processed_lines.append(line)
+                else:
+                    # Treat regular lines as paragraphs if they aren't empty and not in a list
+                    processed_lines.append(f"<p style='margin-bottom: 15px;'>{line}</p>")
+                    
+        if in_list:
+            processed_lines.append("</ul>")
+            
+        html_desc = "\n".join(processed_lines)
 
         html_parts.append(f"<h3 style='color: #0f172a;'>The Role</h3>")
         html_parts.append(f"<div style='margin-bottom: 20px;'>{html_desc}</div>")
