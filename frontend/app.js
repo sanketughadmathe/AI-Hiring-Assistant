@@ -2056,12 +2056,12 @@ const ANALYTICS_PIPELINE_ORDER = [
 ];
 
 const ANALYTICS_CHART_COLORS = {
-    Applied: "#4f7ef7",
-    Screening: "#c9a227",
-    Interview: "#34a853",
-    Offer: "#a855f7",
-    Hired: "#22c55e",
-    Rejected: "#e5484d",
+    Applied: "#60A5FA",
+    Screening: "#7C6FE0",
+    Interview: "#FBBF24",
+    Offer: "#34D399",
+    Hired: "#34D399",
+    Rejected: "#F87171",
 };
 
 function analyticsChartTextColor() {

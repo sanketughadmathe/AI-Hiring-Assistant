@@ -3,43 +3,44 @@
    ============================================================================= */
 
 :root {
-    /* Color Palette — Dark Mode (inspired by example website dark theme) */
-    --bg-primary: #121224;
-    --bg-secondary: #1A1A2E;
-    --bg-tertiary: #242438;
-    --bg-card: #1A1A2E;
-    --bg-hover: #2d2d45;
-    --bg-input: #242438;
+    /* Color Palette — Dark Mode (new design system) */
+    --bg-primary: #0C0E14;
+    --bg-secondary: #13161F;
+    --bg-tertiary: #1B1F2E;
+    --bg-card: #13161F;
+    --bg-hover: #222638;
+    --bg-input: #1B1F2E;
 
-    --border-subtle: rgba(255, 255, 255, 0.06);
-    --border-default: #2d2d45;
-    --border-focus: rgba(22, 219, 147, 0.5);
+    --border-subtle: rgba(255, 255, 255, 0.07);
+    --border-default: rgba(255, 255, 255, 0.13);
+    --border-focus: rgba(124, 111, 224, 0.5);
 
-    --text-primary: #F0F0F0;
-    --text-secondary: #c8c8c8;
-    --text-muted: #a0a0a0;
+    --text-primary: #EDF0FA;
+    --text-secondary: #8892A8;
+    --text-muted: #555E72;
 
-    --accent: #16DB93;
-    --accent-hover: #14c483;
-    --accent-subtle: rgba(22, 219, 147, 0.1);
-    --secondary: #EFCA08;
-    --btn-text: #0D0D1A;
+    --accent: #7C6FE0;
+    --accent-hover: #6B5FCC;
+    --accent-subtle: rgba(124, 111, 224, 0.12);
+    --accent-glow: rgba(124, 111, 224, 0.18);
+    --secondary: #60A5FA;
+    --btn-text: #FFFFFF;
 
-    --green: #22c55e;
-    --green-subtle: rgba(34, 197, 94, 0.12);
-    --amber: #f59e0b;
-    --amber-subtle: rgba(245, 158, 11, 0.12);
-    --red: #ef4444;
-    --red-subtle: rgba(239, 68, 68, 0.12);
-    --blue: #3b82f6;
-    --blue-subtle: rgba(59, 130, 246, 0.12);
+    --green: #34D399;
+    --green-subtle: rgba(52, 211, 153, 0.12);
+    --amber: #FBBF24;
+    --amber-subtle: rgba(251, 191, 36, 0.12);
+    --red: #F87171;
+    --red-subtle: rgba(248, 113, 113, 0.12);
+    --blue: #60A5FA;
+    --blue-subtle: rgba(96, 165, 250, 0.12);
 
     /* Typography */
-    --font: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-    --mono: 'SF Mono', 'Fira Code', monospace;
+    --font: 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    --mono: 'DM Mono', 'SF Mono', 'Fira Code', monospace;
 
     /* Spacing */
-    --sidebar-width: 240px;
+    --sidebar-width: 232px;
     --radius-sm: 6px;
     --radius-md: 10px;
     --radius-lg: 14px;
@@ -54,30 +55,31 @@
     --ease: cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-/* Light Mode Overrides (inspired by example website light theme) */
+/* Light Mode Overrides */
 [data-theme="light"] {
-    --bg-primary: #f8f9fa;
-    --bg-secondary: #ffffff;
-    --bg-tertiary: #f8f9fa;
-    --bg-card: #ffffff;
-    --bg-hover: #e6eeff;
-    --bg-input: #f8f9fa;
+    --bg-primary: #F4F5FA;
+    --bg-secondary: #FFFFFF;
+    --bg-tertiary: #F0F1F8;
+    --bg-card: #FFFFFF;
+    --bg-hover: #E8EAF4;
+    --bg-input: #F0F1F8;
 
-    --border-subtle: rgba(0, 0, 0, 0.06);
-    --border-default: #e0e0e0;
-    --border-focus: rgba(42, 107, 255, 0.4);
+    --border-subtle: rgba(0, 0, 0, 0.07);
+    --border-default: rgba(0, 0, 0, 0.13);
+    --border-focus: rgba(124, 111, 224, 0.4);
 
-    --text-primary: #1a1a1a;
-    --text-secondary: #666666;
-    --text-muted: #999999;
+    --text-primary: #111827;
+    --text-secondary: #5A6478;
+    --text-muted: #9AA1B4;
 
-    --accent: #2a6bff;
-    --accent-hover: #1a56d8;
-    --accent-subtle: rgba(42, 107, 255, 0.1);
-    --secondary: #00c4cc;
-    --btn-text: #ffffff;
+    --accent: #7C6FE0;
+    --accent-hover: #6B5FCC;
+    --accent-subtle: rgba(124, 111, 224, 0.08);
+    --accent-glow: rgba(124, 111, 224, 0.1);
+    --secondary: #60A5FA;
+    --btn-text: #FFFFFF;
 
-    --green-subtle: rgba(34, 197, 94, 0.1);
+    --green-subtle: rgba(16, 185, 129, 0.1);
     --amber-subtle: rgba(245, 158, 11, 0.1);
     --red-subtle: rgba(239, 68, 68, 0.1);
     --blue-subtle: rgba(59, 130, 246, 0.1);
