@@ -190,7 +190,8 @@ document.addEventListener("DOMContentLoaded", () => {
     setupCandidateDetailDialog();
     setupAnalyticsDashboard();
 
-    // Global click-to-copy disabled in favor of inline onclick attributes
+    // Default view
+    setActiveView("chat");
 });
 
 // =============================================================================
@@ -237,6 +238,7 @@ function setActiveView(view) {
         resetJobsViewToList();
         loadJobs();
     }
+    if (view === "dashboard") loadDashboard();
     if (view === "pipeline") loadPipeline();
     if (view === "analytics") onEnterAnalyticsView();
     if (view === "add-candidate") loadAddCandidateForm();
@@ -247,6 +249,189 @@ function setupNavigation() {
     document.querySelectorAll(".nav-item").forEach(btn => {
         btn.addEventListener("click", () => setActiveView(btn.dataset.view));
     });
+
+    document.getElementById("btn-refresh-dashboard")?.addEventListener("click", () => {
+        if (!document.getElementById("btn-refresh-dashboard").disabled) {
+            loadDashboard();
+        }
+    });
+
+    document.getElementById("dash-link-pipeline")?.addEventListener("click", (e) => {
+        e.preventDefault();
+        setActiveView("pipeline");
+    });
+
+    document.getElementById("dash-link-jobs")?.addEventListener("click", (e) => {
+        e.preventDefault();
+        setActiveView("jobs");
+    });
+}
+
+// =============================================================================
+// Dashboard
+// =============================================================================
+
+async function loadDashboard() {
+    const btn = document.getElementById("btn-refresh-dashboard");
+    if (btn) btn.disabled = true;
+
+    // Set date subtitle
+    const dateOpts = { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' };
+    const dateSub = document.getElementById('dashboard-date-subtitle');
+    if (dateSub) dateSub.textContent = new Date().toLocaleDateString('en-GB', dateOpts);
+
+    try {
+        // Fetch Jobs
+        const jobsRes = await fetch("/jobs/data");
+        if (jobsRes.ok) {
+            const data = await jobsRes.json();
+            const jobs = data.jobs || [];
+            
+            const openJobs = jobs.filter(j => j.status === 'open');
+            const roleStat = document.getElementById('dash-stat-roles');
+            if (roleStat) roleStat.textContent = openJobs.length;
+            
+            const jobCount = document.getElementById('dash-jobs-count');
+            if (jobCount) jobCount.textContent = jobs.length;
+            
+            const tbody = document.getElementById('dash-jobs-tbody');
+            if (tbody) {
+                if (jobs.length === 0) {
+                    tbody.innerHTML = '<tr><td colspan="3" class="empty-state">No jobs found</td></tr>';
+                } else {
+                    tbody.innerHTML = jobs.slice(0, 5).map(j => {
+                        let statusPill = `<span class="pill pill-draft">${escapeHtml(j.status)}</span>`;
+                        if (j.status === 'open') statusPill = `<span class="pill pill-offer">Open</span>`;
+                        if (j.status === 'closed') statusPill = `<span class="pill pill-closed">Closed</span>`;
+                        
+                        return `
+                            <tr style="cursor:pointer;" onclick="setActiveView('jobs')">
+                                <td>
+                                    <div class="td-role">${escapeHtml(j.title)}</div>
+                                    <div class="td-mono">${j.job_id.split('-')[0]}</div>
+                                </td>
+                                <td>${statusPill}</td>
+                                <td><span style="color:var(--text-muted)">-</span></td>
+                            </tr>
+                        `;
+                    }).join('');
+                }
+            }
+        }
+
+        // Fetch Pipeline
+        const pipeRes = await fetch("/pipeline/data");
+        if (pipeRes.ok) {
+            const data = await pipeRes.json();
+            const candidates = data.candidates || [];
+            
+            const activeCands = candidates.filter(c => c.status !== 'Rejected');
+            const candStat = document.getElementById('dash-stat-candidates');
+            if (candStat) candStat.textContent = activeCands.length;
+            
+            const pipeCount = document.getElementById('dash-pipeline-count');
+            if (pipeCount) pipeCount.textContent = `${activeCands.length} active`;
+            
+            const stages = ['Applied', 'Screening', 'Interview', 'Offer', 'Hired', 'Rejected'];
+            const colsContainer = document.getElementById('dash-pipeline-cols');
+            
+            if (colsContainer) {
+                colsContainer.innerHTML = stages.map(stage => {
+                    const stageCands = candidates.filter(c => c.status === stage);
+                    let pillClass = 'pill-draft';
+                    if (stage === 'Applied') pillClass = 'pill-applied';
+                    if (stage === 'Screening') pillClass = 'pill-screen';
+                    if (stage === 'Interview') pillClass = 'pill-interview';
+                    if (stage === 'Offer') pillClass = 'pill-offer';
+                    if (stage === 'Hired') pillClass = 'pill-hired';
+                    if (stage === 'Rejected') pillClass = 'pill-rejected';
+                    
+                    const cardsHtml = stageCands.map(c => {
+                        const colors = ['#3B82F6', '#8B5CF6', '#10B981', '#F59E0B', '#7C6FE0', '#EC4899', '#34D399'];
+                        const initials = (c.name || '?').substring(0,2).toUpperCase();
+                        const colorIndex = initials.charCodeAt(0) % colors.length;
+                        const color = colors[colorIndex];
+                        
+                        let scoreDisp = c.score != null ? Math.round(c.score) : '—';
+                        return `
+                            <div class="cand-card" onclick="openCandidateDetail('${c.candidate_id}')" ${stage==='Rejected' ? 'style="opacity:0.6"' : ''}>
+                                <div class="cand-top">
+                                    <div class="avatar" style="background:${color}22;color:${color}">${initials}</div>
+                                    <div>
+                                        <div class="cand-name">${escapeHtml(c.name)}</div>
+                                        <div class="cand-role">ID: ${c.job_id ? c.job_id.split('-')[0] : 'N/A'}</div>
+                                    </div>
+                                </div>
+                                <div class="cand-days">Score: ${scoreDisp}</div>
+                            </div>
+                        `;
+                    }).join('');
+                    
+                    return `
+                        <div class="pipeline-col">
+                            <div class="col-header">
+                                <span class="col-title">${stage}</span>
+                                <span class="col-count pill ${pillClass}">${stageCands.length}</span>
+                            </div>
+                            ${cardsHtml}
+                        </div>
+                    `;
+                }).join('');
+            }
+        }
+
+        // Fetch Activity Feed
+        const activityRes = await fetch("/activity");
+        if (activityRes.ok) {
+            const data = await activityRes.json();
+            const feed = data.activity || [];
+            
+            const feedContainer = document.getElementById("dash-activity-feed");
+            if (feedContainer) {
+                if (feed.length === 0) {
+                    feedContainer.innerHTML = '<div class="empty-state">No recent activity</div>';
+                } else {
+                    feedContainer.innerHTML = feed.map(act => {
+                        let iconSvg = '';
+                        let iconBg = 'var(--bg-tertiary)';
+                        let iconColor = 'var(--text-secondary)';
+                        
+                        if (act.type === 'candidate_applied') {
+                            iconBg = 'var(--green-subtle)';
+                            iconColor = 'var(--green)';
+                            iconSvg = `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 14l-4-4 1.41-1.41L10 13.17l6.59-6.59L18 8l-8 8z" /></svg>`;
+                        } else if (act.type === 'email_sent') {
+                            iconBg = 'var(--blue-subtle)';
+                            iconColor = 'var(--blue)';
+                            iconSvg = `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4l-8 5-8-5V6l8 5 8-5v2z" /></svg>`;
+                        } else if (act.type === 'interview_scheduled') {
+                            iconBg = 'var(--accent-subtle)';
+                            iconColor = 'var(--accent)';
+                            iconSvg = `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M19 3h-1V1h-2v2H8V1H6v2H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V8h14v11z" /></svg>`;
+                        }
+                        
+                        let timeStr = act.time ? new Date(act.time).toLocaleString() : '';
+                        
+                        return `
+                            <div class="feed-item">
+                                <div class="feed-icon" style="background:${iconBg};color:${iconColor}">
+                                    ${iconSvg}
+                                </div>
+                                <div class="feed-body">
+                                    <div class="feed-text"><strong>${escapeHtml(act.subtitle)}</strong> &middot; ${escapeHtml(act.main_text)}</div>
+                                    <div class="feed-time">${timeStr}</div>
+                                </div>
+                            </div>
+                        `;
+                    }).join('');
+                }
+            }
+        }
+    } catch (e) {
+        console.error("Dashboard load error:", e);
+    } finally {
+        if (btn) btn.disabled = false;
+    }
 }
 
 function openChatWithPrompt(text) {

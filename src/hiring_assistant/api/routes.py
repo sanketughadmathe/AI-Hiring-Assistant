@@ -677,6 +677,63 @@ async def get_jobs_data(status: Optional[str] = None):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@router.get("/activity")
+async def get_activity_feed():
+    """Returns a unified activity feed across candidates, interviews, and communications."""
+    from hiring_assistant.db.connection import get_db_pool
+    try:
+        pool = await get_db_pool()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(
+                """
+                SELECT 
+                    'candidate_applied' as type,
+                    c.name as subtitle,
+                    'Applied for ' || COALESCE(j.title, 'Job') as main_text,
+                    c.created_at as time
+                FROM candidates c
+                LEFT JOIN jobs j ON c.job_id = j.job_id
+                
+                UNION ALL
+                
+                SELECT
+                    'email_sent' as type,
+                    c.name as subtitle,
+                    'Sent email: ' || comm.type as main_text,
+                    comm.sent_at as time
+                FROM communications comm
+                JOIN candidates c ON comm.candidate_id = c.candidate_id
+                
+                UNION ALL
+                
+                SELECT
+                    'interview_scheduled' as type,
+                    c.name as subtitle,
+                    'Interview scheduled' as main_text,
+                    il.created_at as time
+                FROM interview_logs il
+                JOIN candidates c ON il.candidate_id = c.candidate_id
+                
+                ORDER BY time DESC
+                LIMIT 15
+                """
+            )
+            
+            activity = []
+            for r in rows:
+                activity.append({
+                    "type": r["type"],
+                    "subtitle": r["subtitle"],
+                    "main_text": r["main_text"],
+                    "time": r["time"].isoformat() if r["time"] else None
+                })
+            
+            return {"activity": activity}
+    except Exception as e:
+        logger.exception("Failed to fetch activity feed")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @router.post("/jobs", response_model=CreateJobResponse)
 async def post_create_job(req: CreateJobRequest):
     """Persist a new job (explicit save from JD Builder or integrations)."""
