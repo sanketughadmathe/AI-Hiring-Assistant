@@ -177,7 +177,7 @@ const apiStatus      = document.getElementById("api-status");
 document.addEventListener("DOMContentLoaded", () => {
     sessionDisplay.textContent = sessionId.slice(0, 12) + "…";
     checkApiStatus();
-    setInterval(checkApiStatus, 15000);
+    // setInterval(checkApiStatus, 15000); // Disabled to avoid regular /health log spam
     setupNavigation();
     setupQuickPanel();
     setupChat();
@@ -905,7 +905,7 @@ function setupCandidateForm() {
                 feedback.classList.add("error");
                 return;
             }
-            const candidateName = body.full_name || "New candidate";
+            const candidateName = body.name || "New candidate";
             let displayMsg = `Success! Candidate '${candidateName}' added. Automatic screening is now running in the background.`;
             
             if (resumeFile && data.candidate_id) {
@@ -1024,13 +1024,13 @@ function buildJdTemplateText() {
     } else {
         requirements.push("Foundational skills and enthusiasm to grow with structured support from the team.");
     }
-    must.forEach((s) => {
-        requirements.push(`Hands-on experience with ${s}.`);
-    });
+    if (must.length > 0) {
+        requirements.push(`Hands-on experience with ${must.join(", ")}.`);
+    }
     requirements.push("Clear written and spoken communication; inclusive collaboration across differences.");
-    nice.forEach((s) => {
-        requirements.push(`Nice to have: ${s}.`);
-    });
+    if (nice.length > 0) {
+        requirements.push(`Nice to have: ${nice.join(", ")}.`);
+    }
 
     return { description: desc, requirements };
 }

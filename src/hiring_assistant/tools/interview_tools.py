@@ -34,6 +34,7 @@ def _intervals_overlap(
 
 async def check_interviewer_slot_availability(
     interviewer: str,
+    interviewer_email: str,
     proposed_start_iso: str,
     duration_minutes: int = 60,
     exclude_interview_log_id: Optional[str] = None,
@@ -43,7 +44,9 @@ async def check_interviewer_slot_availability(
     that overlap the proposed time window. Call this BEFORE creating a Google Calendar event.
 
     Args:
-        interviewer: Interviewer name or email (must match how past logs were stored; comparison is case-insensitive).
+        interviewer: Interviewer's display name (stored for reference).
+        interviewer_email: Interviewer's email address (required). Used as the primary
+            conflict identifier — emails are unique, names are not.
         proposed_start_iso: Proposed interview start in ISO 8601 format.
         duration_minutes: Length of the proposed slot and assumed length of existing bookings (default 60).
         exclude_interview_log_id: When rescheduling, pass the log_id to ignore that row.
@@ -51,6 +54,9 @@ async def check_interviewer_slot_availability(
     Returns:
         Whether the slot is clear in the DB, or a list of conflicts so you can ask for another time.
     """
+    if not interviewer_email or "@" not in interviewer_email:
+        return "Error: interviewer_email is required and must be a valid email address."
+
     if duration_minutes < 15 or duration_minutes > 480:
         return "Error: duration_minutes should be between 15 and 480."
 
@@ -60,6 +66,7 @@ async def check_interviewer_slot_availability(
         return f"Error: Could not parse proposed_start_iso: {proposed_start_iso}"
 
     proposed_end = proposed_start + timedelta(minutes=duration_minutes)
+    email = interviewer_email.strip().lower()
 
     pool = await get_db_pool()
     async with pool.acquire() as conn:
@@ -69,10 +76,10 @@ async def check_interviewer_slot_availability(
             FROM interview_logs
             WHERE status IN ('scheduled', 'rescheduled')
               AND scheduled_at IS NOT NULL
-              AND lower(trim(COALESCE(interviewer, ''))) = lower(trim(COALESCE($1::text, '')))
+              AND lower(trim(COALESCE(interviewer_email, ''))) = $1
             ORDER BY scheduled_at
             """,
-            interviewer.strip(),
+            email,
         )
 
     conflicts = []
@@ -90,7 +97,7 @@ async def check_interviewer_slot_availability(
 
     if conflicts:
         return (
-            "DATABASE CONFLICT: This interviewer already has a scheduled interview that overlaps "
+            f"DATABASE CONFLICT: {interviewer} ({email}) already has a scheduled interview that overlaps "
             f"the proposed slot ({proposed_start.isoformat()} – {proposed_end.isoformat()}, "
             f"{duration_minutes} min).\n"
             "Overlapping bookings:\n"
@@ -101,24 +108,35 @@ async def check_interviewer_slot_availability(
         )
 
     return (
-        f"DATABASE OK: No overlapping scheduled interviews for interviewer '{interviewer.strip()}' "
+        f"DATABASE OK: No overlapping scheduled interviews for {interviewer} ({email}) "
         f"in the proposed window ({proposed_start.isoformat()} – {proposed_end.isoformat()}). "
         "You may proceed to create the Google Calendar event, then call create_interview_log."
     )
 
-async def create_interview_log(candidate_id: str, calendar_event_id: str, scheduled_at: str, interviewer: str) -> str:
+
+async def create_interview_log(
+    candidate_id: str,
+    calendar_event_id: str,
+    scheduled_at: str,
+    interviewer: str,
+    interviewer_email: str,
+) -> str:
     """
     Creates an interview log in the database after scheduling it in Google Calendar.
-    
+
     Args:
         candidate_id: The UUID of the candidate being interviewed.
         calendar_event_id: The ID returned by Google Calendar for this event.
         scheduled_at: The datetime of the interview (ISO format string).
-        interviewer: The name or email of the interviewer.
-        
+        interviewer: The display name of the interviewer.
+        interviewer_email: The email address of the interviewer (required).
+
     Returns:
         Confirmation message with the new log ID.
     """
+    if not interviewer_email or "@" not in interviewer_email:
+        return "Error: interviewer_email is required and must be a valid email address."
+
     try:
         dt_obj = _parse_iso_datetime(scheduled_at)
     except Exception:
@@ -146,8 +164,8 @@ async def create_interview_log(candidate_id: str, calendar_event_id: str, schedu
         # Also automatically update candidate status to 'Interview' and interview_scheduled to TRUE
         await conn.execute(
             """
-            UPDATE candidates 
-            SET status = 'Interview', interview_scheduled = TRUE, interview_datetime = $1, updated_at = NOW() 
+            UPDATE candidates
+            SET status = 'Interview', interview_scheduled = TRUE, interview_datetime = $1, updated_at = NOW()
             WHERE candidate_id = $2::uuid
             """,
             dt_obj,
@@ -156,16 +174,19 @@ async def create_interview_log(candidate_id: str, calendar_event_id: str, schedu
 
         row = await conn.fetchrow(
             """
-            INSERT INTO interview_logs (candidate_id, calendar_event_id, scheduled_at, interviewer, status)
-            VALUES ($1::uuid, $2, $3, $4, 'scheduled')
+            INSERT INTO interview_logs
+                (candidate_id, calendar_event_id, scheduled_at, interviewer, interviewer_email, status)
+            VALUES ($1::uuid, $2, $3, $4, $5, 'scheduled')
             RETURNING log_id
             """,
             candidate_id,
             calendar_event_id,
             dt_obj,
             interviewer,
+            interviewer_email.strip().lower(),
         )
         return f"Successfully logged interview with ID: {row['log_id']}. Candidate status updated to 'Interview'."
+
 
 
 async def update_interview_status(log_id: str, status: str) -> str:
@@ -250,31 +271,34 @@ async def send_interview_scheduled_candidate_email(
     candidate_id: str,
     scheduled_at: str,
     interviewer: str,
+    interviewer_email: str,
     meet_link: str = "",
     calendar_link: str = "",
     job_title: Optional[str] = None,
 ) -> str:
     """
-    **Mandatory** after scheduling: email the candidate with interview time, Google Meet link, calendar link,
-    and invite them to reply by email. Call this **every time** you successfully run ``create_interview_log``
-    for a new interview (once per schedule, not twice).
-
-    Call **once** after ``create_interview_log`` succeeds for this scheduling (avoid duplicates).
+    **Mandatory** after scheduling: email the candidate AND the interviewer with interview time,
+    Google Meet link, calendar link, and invite them to reply by email.
+    Call this **once** after ``create_interview_log`` succeeds (avoid duplicates).
 
     Args:
         candidate_id: UUID of the candidate.
         scheduled_at: Interview start in ISO 8601 (same as used for the calendar event).
-        interviewer: Interviewer name or email (shown in the email).
+        interviewer: Interviewer display name (shown in the emails).
+        interviewer_email: Interviewer's email address (required — they will receive a notification too).
         meet_link: Google Meet join URL from ``create_calendar_event`` (may be empty).
         calendar_link: HTML link to the Google Calendar event (may be empty).
         job_title: Optional override; if omitted, loaded from the candidate's job assignment.
     """
+    if not interviewer_email or "@" not in interviewer_email:
+        return "Error: interviewer_email is required and must be a valid email address."
+
     record = await get_candidate_record(candidate_id)
     if not record:
         return f"Error: No candidate found with ID {candidate_id}."
 
-    email = (record.get("email") or "").strip()
-    if not email:
+    candidate_email = (record.get("email") or "").strip()
+    if not candidate_email:
         return "Error: Candidate has no email address; cannot send interview notice."
 
     name = (record.get("name") or "there").strip()
@@ -291,37 +315,74 @@ async def send_interview_scheduled_candidate_email(
     subject_role = role if role else "your application"
     subject = f"Interview scheduled — {subject_role}"
 
-    lines = [
+    def _build_links_section(lines: list) -> list:
+        ml = (meet_link or "").strip()
+        if ml:
+            lines.append(f"Google Meet (video): {ml}")
+            lines.append("")
+        cl = (calendar_link or "").strip()
+        if cl:
+            lines.append(f"Calendar event: {cl}")
+            lines.append("")
+        return lines
+
+    # --- Candidate email ---
+    candidate_lines = [
         f"Hi {name},",
         "",
         f"Your interview is scheduled for {when_str}.",
         f"Interviewer: {interviewer}",
         "",
     ]
-    ml = (meet_link or "").strip()
-    if ml:
-        lines.append(f"Google Meet (video): {ml}")
-        lines.append("")
-    cl = (calendar_link or "").strip()
-    if cl:
-        lines.append(f"Calendar event: {cl}")
-        lines.append("")
-    lines.extend(
-        [
-            "Please reply to this email if you need a different time, have a conflict, or have any questions.",
-            "",
-            "Best regards,",
-            "Hiring Team",
-        ]
-    )
-    body = "\n".join(lines)
+    candidate_lines = _build_links_section(candidate_lines)
+    candidate_lines.extend([
+        "Please reply to this email if you need a different time, have a conflict, or have any questions.",
+        "",
+        "Best regards,",
+        "Hiring Team",
+    ])
+    candidate_body = "\n".join(candidate_lines)
 
+    # --- Interviewer email ---
+    interviewer_lines = [
+        f"Hi {interviewer},",
+        "",
+        f"You have an interview scheduled with {name} on {when_str}.",
+        f"Candidate: {name} ({candidate_email})",
+        "",
+    ]
+    interviewer_lines = _build_links_section(interviewer_lines)
+    interviewer_lines.extend([
+        "Please reply to this email if you have any questions or scheduling conflicts.",
+        "",
+        "Best regards,",
+        "Hiring Team",
+    ])
+    interviewer_body = "\n".join(interviewer_lines)
+    interviewer_subject = f"Interview with {name} scheduled — {when_str}"
+
+    errors = []
+
+    # Send to candidate
     try:
-        await asyncio.to_thread(send_gmail_message, email, subject, body)
+        await asyncio.to_thread(send_gmail_message, candidate_email, subject, candidate_body)
     except Exception as exc:
-        return f"Error: Could not send email to {email}: {exc}"
+        errors.append(f"candidate ({candidate_email}): {exc}")
+
+    # Send to interviewer
+    try:
+        await asyncio.to_thread(send_gmail_message, interviewer_email.strip(), interviewer_subject, interviewer_body)
+    except Exception as exc:
+        errors.append(f"interviewer ({interviewer_email}): {exc}")
+
+    if errors:
+        return "Error sending email(s): " + "; ".join(errors)
 
     log_result = await log_communication(
-        candidate_id, "interview_invite", subject, body
+        candidate_id, "interview_invite", subject, candidate_body
     )
-    return f"Sent interview notification to {email}. {log_result}"
+    return (
+        f"Sent interview notification to candidate ({candidate_email}) "
+        f"and interviewer ({interviewer_email.strip()}). {log_result}"
+    )
+

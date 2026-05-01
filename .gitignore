@@ -15,8 +15,11 @@ __pycache__/
 build/
 example/
 example_website/
+graphify-out/
 develop-eggs/
 dist/
+del/
+social-media-posting/
 downloads/
 eggs/
 .eggs/

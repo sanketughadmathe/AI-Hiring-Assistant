@@ -150,6 +150,7 @@ class InterviewLog(Base):
     calendar_event_id = Column(String(255))
     scheduled_at = Column(DateTime(timezone=True))
     interviewer = Column(String(255))
+    interviewer_email = Column(String(255), nullable=False)
     status = Column(
         String(50),
         default="scheduled",

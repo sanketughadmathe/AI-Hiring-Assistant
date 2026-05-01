@@ -6,14 +6,27 @@ Uses token.json / credentials.json in the process working directory (project roo
 from __future__ import annotations
 
 import base64
+import logging
 import os
 from email.message import EmailMessage
 from typing import Optional
 
+from google.auth.exceptions import RefreshError
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
+
+logger = logging.getLogger(__name__)
+
+_INVALID_GRANT_MESSAGE = (
+    "Google OAuth token has expired or been revoked (invalid_grant). "
+    "The app's Google Calendar and Gmail access needs to be re-authorized. "
+    "An admin must: (1) delete token.json from the server, "
+    "(2) run the OAuth flow locally to generate a new token.json, "
+    "and (3) rebuild and redeploy the Docker image. "
+    "Until then, interview scheduling and email sending are unavailable."
+)
 
 SCOPES = [
     "https://www.googleapis.com/auth/calendar.events",
@@ -27,7 +40,15 @@ def get_google_workspace_credentials() -> Credentials:
         creds = Credentials.from_authorized_user_file("token.json", SCOPES)
     if not creds or not creds.valid:
         if creds and creds.expired and creds.refresh_token:
-            creds.refresh(Request())
+            try:
+                creds.refresh(Request())
+            except RefreshError as exc:
+                # Covers invalid_grant (revoked/expired refresh token).
+                # Remove the stale token so the next local run triggers the OAuth flow.
+                if os.path.exists("token.json"):
+                    os.remove("token.json")
+                    logger.error("Removed stale token.json after invalid_grant error.")
+                raise RuntimeError(_INVALID_GRANT_MESSAGE) from exc
         else:
             if not os.path.exists("credentials.json"):
                 raise FileNotFoundError("credentials.json not found for Google Workspace Auth")

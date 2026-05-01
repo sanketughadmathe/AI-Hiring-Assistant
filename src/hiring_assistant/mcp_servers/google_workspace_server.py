@@ -1,3 +1,4 @@
+import re
 import uuid
 
 from googleapiclient.discovery import build
@@ -30,6 +31,16 @@ def extract_meet_link_from_calendar_event(event: dict) -> str:
 app = FastMCP("Google Workspace Server")
 
 
+def _ensure_tz_offset(dt_str: str) -> str:
+    """Append IST offset (+05:30) if the datetime string has no timezone info.
+    Prevents the Calendar API from silently rejecting bare datetimes or placing
+    events at the wrong wall-clock time."""
+    dt_str = dt_str.strip()
+    if re.search(r'[+-]\d{2}:\d{2}$|Z$', dt_str):
+        return dt_str  # already has tz
+    return dt_str + "+05:30"  # default to IST
+
+
 @app.tool()
 def create_calendar_event(
     summary: str,
@@ -49,14 +60,21 @@ def create_calendar_event(
         attendees: List of email addresses (include the candidate's email)
         add_google_meet: If true (default), attach a Google Meet conference to the event. Do not set false for interviews unless the user explicitly asked for no video link.
     """
-    creds = get_credentials()
+    try:
+        creds = get_credentials()
+    except RuntimeError as exc:
+        return f"ERROR: {exc}"
     service = build("calendar", "v3", credentials=creds)
+
+    # Ensure datetimes have a timezone offset — default to IST if missing
+    start_time = _ensure_tz_offset(start_time)
+    end_time = _ensure_tz_offset(end_time)
 
     event_body: dict = {
         "summary": summary,
         "description": description,
-        "start": {"dateTime": start_time},
-        "end": {"dateTime": end_time},
+        "start": {"dateTime": start_time, "timeZone": "Asia/Kolkata"},
+        "end":   {"dateTime": end_time,   "timeZone": "Asia/Kolkata"},
         "attendees": [{"email": email} for email in attendees],
     }
 
@@ -104,7 +122,10 @@ def send_email(to: str, subject: str, body: str) -> str:
         subject: Email subject
         body: Exact Email body
     """
-    return send_gmail_message(to, subject, body)
+    try:
+        return send_gmail_message(to, subject, body)
+    except RuntimeError as exc:
+        return f"ERROR: {exc}"
 
 
 if __name__ == "__main__":
